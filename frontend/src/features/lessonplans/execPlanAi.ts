@@ -81,3 +81,36 @@ export function fillNamesFromClass(plan: ExecPlan, students: string[]): { plan: 
   });
   return { plan: { ...plan, weekly, teams }, filled };
 }
+
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const namesIn = (cell: unknown) => String(cell ?? '').split(',').map(norm).filter(Boolean);
+
+/** Group and team cells naming someone who is not in this class — usually copied from another section's plan */
+export function cellsFromOtherClass(plan: ExecPlan, students: string[]): number {
+  const cls = new Set(students.map(norm).filter(Boolean));
+  if (!cls.size) return 0;
+  const foreign = (cell: unknown) => namesIn(cell).some(n => !cls.has(n));
+  return plan.weekly.reduce((k, r) => k + (foreign(r.group_a) ? 1 : 0) + (foreign(r.group_b) ? 1 : 0), 0)
+    + plan.teams.reduce((k, r) => k + ([r.s1, r.s2, r.s3].some(foreign) ? 1 : 0), 0);
+}
+
+/** Clears every group/team cell that names a student outside this class, then fills those cells from the class list in turn */
+export function replaceOtherClassNames(plan: ExecPlan, students: string[]): { plan: ExecPlan; replaced: number } {
+  const cls = new Set(students.map(norm).filter(Boolean));
+  if (!cls.size) return { plan, replaced: 0 };
+  const foreign = (cell: unknown) => namesIn(cell).some(n => !cls.has(n));
+  let replaced = 0;
+  const weekly = plan.weekly.map(r => {
+    const out = { ...r };
+    if (foreign(out.group_a)) { out.group_a = ''; replaced++; }
+    if (foreign(out.group_b)) { out.group_b = ''; replaced++; }
+    return out;
+  });
+  const teams = plan.teams.map(r => {
+    if (![r.s1, r.s2, r.s3].some(foreign)) return r;
+    replaced++;
+    return { ...r, s1: '', s2: '', s3: '' };
+  });
+  if (!replaced) return { plan, replaced: 0 };
+  return { plan: fillNamesFromClass({ ...plan, weekly, teams }, students).plan, replaced };
+}

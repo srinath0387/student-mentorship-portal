@@ -172,6 +172,22 @@ d('Allotments by academic year (real Postgres)', () => {
     expect(other.status).toBe(400);
   });
 
+  it("copies an execution plan without the other class's students", async () => {
+    const weekly = [{ week: '1', topic: 'ER model', co: 'CO1', classroom: '4', group_a: 'Ravi, Sita, Arjun', group_b: 'Kiran, Leela, Mohan' }];
+    const teams = [{ week: '1', tool: 'MySQL', s1: 'Ravi', s2: 'Sita', s3: 'Arjun' }];
+    await pool.query(
+      `INSERT INTO course_exec_plans (allotment_id, department, semester_label, section, subject_name, faculty_email, data, progress)
+       VALUES ($1, 'CSE', '2-1', 'A', 'DBMS', $2, $3, 40)`,
+      [ids.taught_last_year, FAC, JSON.stringify({ initial: { vision: 'Design sound databases', class_section: '2-1 A' }, weekly, teams })]);
+    const res = await request(app).post(`/allotments/${ids.dbms_now}/copy-from`).set('Authorization', FACULTY())
+      .send({ source: ids.taught_last_year, parts: ['exec_plan'] });
+    expect(res.body.copied).toEqual(['exec_plan']);
+    const d = (await pool.query('SELECT data FROM course_exec_plans WHERE allotment_id = $1', [ids.dbms_now])).rows[0].data;
+    expect(d.weekly[0]).toMatchObject({ topic: 'ER model', co: 'CO1', group_a: '', group_b: '' });
+    expect(d.teams).toEqual([]);
+    expect(d.initial).toMatchObject({ vision: 'Design sound databases', class_section: '' });
+  });
+
   it('shows a student their latest year by default, and earlier years on request', async () => {
     await pool.query(`INSERT INTO subject_rosters (allotment_id, roll_number) VALUES ($1, '24091A0501')`, [ids.dbms_now]);
     const res = await request(app).get('/attendance/student/24091A0501').set('Authorization', ADMIN());

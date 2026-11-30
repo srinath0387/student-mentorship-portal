@@ -12345,7 +12345,9 @@ app.post('/allotments/:aid/copy-from', requireRole(...QUALITY_STAFF), async (req
         const { data, progress } = cleanExecPlan({
           ...d, initial,
           experts: (Array.isArray(d.experts) ? d.experts : []).map((x: any) => ({ ...x, date: '' })),
-          teams: [],                                         // student teams belong to last year's class
+          // students belong to the source class (another section, or last year's batch) — never carry them across
+          weekly: (Array.isArray(d.weekly) ? d.weekly : []).map((x: any) => ({ ...x, group_a: '', group_b: '' })),
+          teams: [],
         });
         await db.query(
           `INSERT INTO course_exec_plans (allotment_id, department, semester_label, section, subject_name, faculty_email, faculty_name, data, progress, updated_by, updated_at)

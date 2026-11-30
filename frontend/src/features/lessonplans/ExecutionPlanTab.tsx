@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, Check, Download, Plus, RotateCcw, Save, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { requestAiDraft } from '../../lib/aiDraft';
-import { applyExecDraft, execAiInput, fillNamesFromClass, ExecDraft } from './execPlanAi';
+import { applyExecDraft, cellsFromOtherClass, execAiInput, fillNamesFromClass, replaceOtherClassNames, ExecDraft } from './execPlanAi';
 import { api } from '../../lib/api';
 import { BouncingDots } from '../../components/common/BouncingDots';
 import { btnGhost, btnPrimary, card, input } from './lessonPlanShared';
@@ -239,6 +239,13 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
     } catch (e: any) { setMsg({ ok: false, text: e?.message || 'The AI could not draft this.' }); }
     finally { setBusy(null); }
   };
+  /** Group/team cells naming students of another section (an older copy brought them across) */
+  const otherClassCells = cellsFromOtherClass(plan, students);
+  const replaceOtherNames = () => {
+    const r = replaceOtherClassNames(plan, students);
+    if (r.replaced) set(r.plan);
+    setMsg({ ok: true, text: `Replaced ${r.replaced} group and team cells with students from this class, in turn. Change any names you like.` });
+  };
   /** Student names for the weekly groups and team demonstrations, in turn from the class list */
   const fillNames = () => {
     const r = fillNamesFromClass(plan, students);
@@ -273,6 +280,13 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
           <p className="text-xs font-bold text-textPrimary flex-1 min-w-[220px]">Replace everything on this plan with a fresh draft from the syllabus, lesson plan and timetable? Anything you typed is lost.</p>
           <button className={btnPrimary} onClick={() => { set(fresh()); setConfirmReset(false); }}>Replace</button>
           <button className={btnGhost} onClick={() => setConfirmReset(false)}>Keep my plan</button>
+        </div>
+      )}
+      {otherClassCells > 0 && (
+        <div role="alert" className="rounded-xl px-4 py-2.5 text-xs bg-amber-50 text-amber-900 border border-amber-300 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-800 flex flex-wrap items-center gap-3">
+          <p className="flex gap-1.5 flex-1 min-w-[220px]"><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+            <span><b>{otherClassCells} group or team {otherClassCells === 1 ? 'cell names' : 'cells name'} students who are not in this class</b> ({lp.allotment?.semester_label} Sec {lp.allotment?.section}, {students.length} students). They were probably copied from another section's plan.</span></p>
+          {canEdit && <button className={btnPrimary} disabled={!!busy} onClick={replaceOtherNames}>Replace with this class's students</button>}
         </div>
       )}
       {msg && <div role="status" className={`rounded-xl px-4 py-2.5 text-xs font-bold ${msg.ok ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'}`}>{msg.text}</div>}
