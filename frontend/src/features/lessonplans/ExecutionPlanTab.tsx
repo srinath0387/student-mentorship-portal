@@ -10,6 +10,8 @@ import { applyExecDraft, cellsFromOtherClass, execAiInput, fillNamesFromClass, r
 import { api } from '../../lib/api';
 import { BouncingDots } from '../../components/common/BouncingDots';
 import { btnGhost, btnPrimary, card, input } from './lessonPlanShared';
+import { useExcelImport } from '../../components/common/ExcelImport';
+import { previewExecImport, readExecPlan } from './execPlanImport';
 import {
   CatalogRow, EXPERT_FIELDS, ExecPlan, INITIAL_ROWS, InitialKey, calendarWeeks, catalogFor, downloadExecPlan, emptyBrief, emptyTeam, emptyWeek,
   normalizePlan, planChecks, prefillExecPlan, progressOf, totalHours,
@@ -86,6 +88,13 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
   const catalog: CatalogRow[] = ex.data?.catalog || [];
   const students = useMemo(() => (ex.data?.students || []).map(s => s.name), [ex.data]);
   const canEdit = !!ex.data?.can_edit;
+  // Import a filled department workbook (fills this plan; class details and other classes' students stay out)
+  const xl = useExcelImport({
+    read: readExecPlan,
+    preview: (f, mode) => previewExecImport(planRef.current || plan!, f, mode, ex.data?.students || []),
+    apply: (next, text) => { set(next); setMsg({ ok: true, text }); },
+    what: 'plan', btnPrimary, btnGhost,
+  });
   const fresh = () => prefillExecPlan({
     allot: lp.allotment, lessonPlan: lp.plan, classDays: lp.class_days || [], semester: lp.semester, syllabus: sy.data?.syllabus || null,
     strength: ex.data?.strength || 0, catalog, due_date: ex.data?.due_date || null,
@@ -269,6 +278,7 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
           <button className={`${btnPrimary} bg-violet-600 hover:bg-violet-700`} disabled={!!busy} onClick={draftWithAi} title="Fills the empty cells from the syllabus and lesson plan; your entries stay">
             {busy === 'ai' ? <BouncingDots size="xs" /> : <Sparkles className="w-3.5 h-3.5 inline mr-1" />}{busy === 'ai' ? 'Drafting… (about a minute)' : 'Draft with AI'}</button>
         )}
+        {canEdit && xl.button}
         {canEdit && students.length > 0 && <button className={btnGhost} disabled={!!busy} onClick={fillNames}><Users className="w-3.5 h-3.5 inline mr-1" />Fill names from class list</button>}
         {canEdit && <button className={btnGhost} disabled={!!busy} onClick={() => setConfirmReset(true)}><RotateCcw className="w-3.5 h-3.5 inline mr-1" />Refill from syllabus</button>}
         {canEdit && <button className={btnGhost} disabled={saveState.s === 'saving' || (!dirty && !neverSaved && saveState.s !== 'error')} onClick={save}>{saveState.s === 'saving' ? <BouncingDots size="xs" /> : <Save className="w-3.5 h-3.5 inline mr-1" />}Save</button>}
@@ -282,6 +292,7 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
           <button className={btnGhost} onClick={() => setConfirmReset(false)}>Keep my plan</button>
         </div>
       )}
+      {xl.panel}
       {otherClassCells > 0 && (
         <div role="alert" className="rounded-xl px-4 py-2.5 text-xs bg-amber-50 text-amber-900 border border-amber-300 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-800 flex flex-wrap items-center gap-3">
           <p className="flex gap-1.5 flex-1 min-w-[220px]"><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />

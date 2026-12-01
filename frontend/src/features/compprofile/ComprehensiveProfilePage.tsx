@@ -13,6 +13,8 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { BouncingDots } from '../../components/common/BouncingDots';
 import { useAutosaveDoc } from '../../lib/useAutosaveDoc';
+import { useExcelImport } from '../../components/common/ExcelImport';
+import { previewProfileImport, readProfile } from './compProfileImport';
 import {
   ATT_KEYS, CONN_ROWS, CompProfile, Connection, ORG_KEYS, PROFILE_ROWS, Programme, RATINGS, buildCompProfileXlsx, emptyCreative,
   emptyProfile, menteesFrom, merge, prefill, profileFileName, progressOf,
@@ -160,6 +162,13 @@ export default function ComprehensiveProfilePage() {
 
   const p = doc.value;
   const ai = useQuery({ queryKey: ['aiStatus'], queryFn: () => api.getAiStatus().catch(() => ({ enabled: false, limit: 0, remaining: 0 })), staleTime: 60_000, enabled: canEdit });
+  // Import a filled department workbook into this profile (entries matched by title / roll / person, never mixed)
+  const xl = useExcelImport({
+    read: readProfile,
+    preview: (f, mode) => previewProfileImport(p!, f, mode),
+    apply: (next, text) => { doc.update(next); setMsg({ ok: true, text }); },
+    what: 'profile', btnPrimary, btnGhost,
+  });
   const menteeNames = useMemo(() => (p?.mentees || []).map(m => [m.roll, m.name].filter(Boolean).join(', ')), [p?.mentees]);
   if (q.isLoading || (!p && !q.error)) return <div className="p-10 text-center"><BouncingDots size="md" className="text-textMuted" /></div>;
   if (q.error || !p) return <div className={`${card} p-6 text-sm text-rose-600`}>{(q.error as any)?.message || 'Could not load'}</div>;
@@ -219,10 +228,12 @@ export default function ComprehensiveProfilePage() {
           <button className={`${btnPrimary} bg-violet-600 hover:bg-violet-700`} disabled={!!busy} onClick={draftWithAi} title="Writes descriptions into empty cells; your entries stay">
             {busy === 'ai' ? <BouncingDots size="xs" /> : <Sparkles className="w-3.5 h-3.5 inline mr-1" />}{busy === 'ai' ? 'Drafting…' : 'Fill descriptions with AI'}</button>
         )}
+        {canEdit && xl.button}
         {canEdit && <button className={btnGhost} disabled={st.s === 'saving' || (!doc.dirty && !doc.neverSaved && st.s !== 'error')} onClick={() => doc.saveNow(doc.neverSaved)}><Save className="w-3.5 h-3.5 inline mr-1" />Save</button>}
         <button className={btnPrimary} disabled={!!busy} onClick={download}>{busy === 'download' ? <BouncingDots size="xs" /> : <Download className="w-3.5 h-3.5 inline mr-1" />}Download Excel</button>
       </div>
       {!viewing && <p className="text-xs text-textSecondary">Developmental and supportive, not a ranking. Leave unknown items blank or write “Not Applicable”. Much of it is already filled from the portal; check it and add the rest.</p>}
+      {xl.panel}
       {doc.restored && <div className="rounded-xl px-4 py-2.5 text-xs font-bold bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">Your unsaved entries from last time were brought back and are being saved.</div>}
       {msg && <div role="status" className={`rounded-xl px-4 py-2.5 text-xs font-bold ${msg.ok ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'}`}>{msg.text}</div>}
 
