@@ -14,6 +14,7 @@ export interface CarouselRole {
 const FEATURES: Record<string, string[]> = {
   student: ['Attendance & marks', 'Certificates & documents', 'Coding profile & placements'],
   parent: ["Ward's attendance", 'Mentor reviews', 'Academic progress'],
+  alumni: ['Update your career', 'Help current students', 'Programme feedback'],
   faculty: ['Take attendance', 'Leaves & office orders', 'Mentees & API score'],
   hod: ['Department analytics', 'Leave & OD approvals', 'Workload & compliance'],
   coordinator: ['First-year induction', 'Sectioning', 'Class incharges'],
@@ -25,7 +26,7 @@ const FEATURES: Record<string, string[]> = {
 };
 
 const cardKind = (r: CarouselRole) =>
-  r.category === 'oversight' ? 'OVERSIGHT ID' : r.id === 'student' ? 'STUDENT ID' : r.id === 'parent' ? 'PARENT PASS' : 'STAFF ID';
+  r.category === 'oversight' ? 'OVERSIGHT ID' : r.id === 'student' ? 'STUDENT ID' : r.id === 'parent' ? 'PARENT PASS' : r.id === 'alumni' ? 'ALUMNI ID' : 'STAFF ID';
 
 export const cardHeaderClass = (r: { category: string }) =>
   r.category === 'oversight' ? 'bg-gradient-to-br from-indigo-600 to-violet-700' : 'bg-gradient-to-br from-brand-primary to-violet-600';
@@ -82,7 +83,7 @@ export const RoleCarousel: React.FC<Props> = ({ roles, index, onIndexChange, onO
   });
 
   const groups: { label: string; ids: string[] }[] = [
-    { label: 'Students', ids: ['student', 'parent'] },
+    { label: 'Students', ids: ['student', 'parent', 'alumni'] },
     { label: 'Staff', ids: ['faculty', 'hod', 'coordinator', 'admin'] },
     { label: 'Oversight', ids: ['principal', 'director', 'management', 'program_chair'] },
   ];
