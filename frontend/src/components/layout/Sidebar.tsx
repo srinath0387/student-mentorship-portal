@@ -46,6 +46,10 @@ import {
   NotebookPen,
   Vote,
   Mail,
+  Briefcase,
+  HandHeart,
+  MessageSquareText,
+  KeyRound,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
@@ -393,6 +397,19 @@ const coordinatorNav: NavGroup[] = [
   },
 ];
 
+const alumniNav: NavGroup[] = [
+  {
+    title: 'Alumni',
+    icon: Briefcase,
+    items: [
+      { label: 'My Career', path: '/alumni/home?tab=career', icon: Briefcase },
+      { label: 'How I Can Help', path: '/alumni/home?tab=help', icon: HandHeart },
+      { label: 'Programme Feedback', path: '/alumni/home?tab=feedback', icon: MessageSquareText },
+      { label: 'Account', path: '/alumni/home?tab=account', icon: KeyRound },
+    ],
+  },
+];
+
 const parentNav: NavGroup[] = [
   {
     title: "Ward's Overview",
@@ -477,6 +494,7 @@ function getNavGroups(role: string | null | undefined): NavGroup[] {
   if (role === 'faculty') return facultyNav;
   if (role === 'hod') return hodNav;
   if (role === 'parent') return parentNav;
+  if (role === 'alumni') return alumniNav;
   return studentNav;
 }
 
@@ -488,6 +506,7 @@ function getHomePath(role: string | null | undefined): string {
   if (role === 'faculty') return '/faculty/dashboard?tab=home';
   if (role === 'hod') return '/hod/dashboard?tab=home';
   if (role === 'parent') return '/dashboard?tab=home';
+  if (role === 'alumni') return '/alumni/home?tab=career';
   return '/dashboard'; // student
 }
 
@@ -742,7 +761,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, collapsed, onClose }) 
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-textPrimary truncate leading-snug">{displayName}</p>
                 <p className="text-[10px] text-brand-primary font-bold uppercase tracking-wider truncate">
-                  {role === 'parent' ? 'Parent (View Only)' : role}
+                  {role === 'parent' ? 'Parent (View Only)' : role === 'alumni' ? 'Alumni' : role}
                 </p>
               </div>
             </div>

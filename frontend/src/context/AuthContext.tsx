@@ -157,7 +157,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
 
             // Ensure JWT token exists for admin/HOD/coordinator, or silently refresh Cognito JWT for student/faculty.
-            if (['admin', 'hod', 'coordinator', 'director', 'principal', 'management', 'program_chair', 'parent'].includes(savedUser.role)) {
+            if (['admin', 'hod', 'coordinator', 'director', 'principal', 'management', 'program_chair', 'parent', 'alumni'].includes(savedUser.role)) {
               // Server-issued session token lives in sessionStorage; if it is gone the next API call
               // returns 401 and the user is asked to log in again.
             } else {

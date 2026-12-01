@@ -158,7 +158,8 @@ export async function fetchWithAuth(
       } else if (response.status === 413) {
         errMsg =
           'File size is too large (exceeds server limit). Please upload a file smaller than 4.5 MB.';
-      } else if (response.status === 403) {
+      } else if (response.status === 403 && !endpoint.startsWith('/alumni-auth/')) {
+        // (alumni sign-in keeps the server's own reason, e.g. "waiting for HOD approval")
         errMsg = 'Permission denied. Please ensure you are logged in as Admin or HOD.';
       }
       const error: any = new Error(errMsg);

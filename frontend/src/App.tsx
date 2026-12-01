@@ -59,6 +59,8 @@ const FsMyAllottedPage = lazy(() => import('./features/faculty-selection/Student
 const FsFacultyMyStudentsPage = lazy(() => import('./features/faculty-selection/FacultyMyStudentsPage'));
 const AlumniPage = lazy(() => import('./features/alumni/AlumniPage'));
 const AlumniSelfUpdatePage = lazy(() => import('./features/alumni/AlumniSelfUpdatePage'));
+const AlumniLoginPage = lazy(() => import('./features/alumni/AlumniLoginPage'));
+const AlumniHomePage = lazy(() => import('./features/alumni/AlumniHomePage'));
 const ObePage = lazy(() => import('./features/obe/ObePage'));
 const AccreditationPage = lazy(() => import('./features/accreditation/AccreditationPage'));
 const AppraisalPage = lazy(() => import('./features/appraisal/AppraisalPage'));
@@ -122,6 +124,9 @@ const RoleDashboardRedirect: React.FC = () => {
   }
   if (role === 'hod') {
     return <Navigate to="/hod/dashboard" replace />;
+  }
+  if (role === 'alumni') {
+    return <Navigate to="/alumni/home" replace />;
   }
   return <DashboardPage />;
 };
@@ -355,6 +360,7 @@ export const App: React.FC = () => {
             <Route path="/" element={<RootRedirect />} />
             <Route path="/landing" element={<LandingPage />} />
             <Route path="/alumni-update/:token" element={<Suspense fallback={null}><AlumniSelfUpdatePage /></Suspense>} />
+            <Route path="/alumni-login" element={<Suspense fallback={null}><AlumniLoginPage /></Suspense>} />
             <Route path="/login" element={<AuthPage />} />
             <Route path="/login/:role" element={<AuthPage />} />
             <Route path="/student-login" element={<AuthPage />} />
@@ -370,6 +376,9 @@ export const App: React.FC = () => {
             <Route path="/program-chair-login" element={<AuthPage />} />
             <Route element={<MainLayout />}>
               <Route path="/dashboard" element={<RoleDashboardRedirect />} />
+              <Route element={<ProtectedRoute allowedRoles={['alumni']} />}>
+                <Route path="/alumni/home" element={<AlumniHomePage />} />
+              </Route>
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/profile/coding-profiles/:platform" element={<PlatformStatsRedirect />} />
               <Route path="/program-stats/:platform" element={<PlatformStatsRedirect />} />

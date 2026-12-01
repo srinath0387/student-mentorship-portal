@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { AlumniDashboardPanel, AlumniRequestsPanel } from './AlumniStaffPanels';
 import { GraduationCap, Plus, Search, Link2, Download, X, Check, Upload } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -50,6 +52,10 @@ export const AlumniPage: React.FC = () => {
   const { user } = useAuth();
   const canEdit = user?.role === 'admin' || user?.role === 'hod';
   const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'requests' && canEdit ? 'requests' : params.get('tab') === 'dashboard' ? 'dashboard' : 'directory';
+  const pendingQ = useQuery<any>({ queryKey: ['alumniAccounts', 'pending'], queryFn: () => api.getAlumniAccounts('pending'), enabled: canEdit, staleTime: 60_000 });
+  const pending = pendingQ.data?.counts?.pending || 0;
   const [dept, setDept] = useState('All'); const [batch, setBatch] = useState('All'); const [status, setStatus] = useState('All'); const [q, setQ] = useState('');
   const [editing, setEditing] = useState<any | null>(null);
   const [importBatch, setImportBatch] = useState('');
@@ -78,7 +84,7 @@ export const AlumniPage: React.FC = () => {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-lg font-black text-textPrimary flex items-center gap-2"><GraduationCap className="w-5 h-5 text-brand-primary" />Alumni</h1>
-          <p className="text-xs text-textMuted mt-0.5">Where our graduates are — employment, higher studies and entrepreneurship (NAAC 5.2 / 5.4)</p>
+          <p className="text-xs text-textMuted mt-0.5">Where our graduates are, who can help current students, and their feedback on the programme (NBA Criterion 4, NAAC 5.2 / 5.4). Visible to staff only.</p>
         </div>
         <div className="flex gap-2">
           <button onClick={exportCsv} disabled={!rows.length} className="px-3 py-2 text-xs font-bold rounded-xl border border-borderLine inline-flex items-center gap-1.5 disabled:opacity-40"><Download className="w-3.5 h-3.5" />CSV</button>
@@ -86,6 +92,16 @@ export const AlumniPage: React.FC = () => {
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-1.5" role="tablist">
+        {([['directory', 'Directory'], ['dashboard', 'Dashboard'], ...(canEdit ? [['requests', 'Sign-up requests']] : [])] as [string, string][]).map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setParams(k === 'directory' ? {} : { tab: k })}
+            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1.5 ${tab === k ? 'bg-brand-primary text-white border-brand-primary' : 'border-borderLine text-textSecondary hover:bg-surface-2'}`}>
+            {l}{k === 'requests' && pending > 0 && <span className={`px-1.5 rounded-full text-[10px] tabular-nums ${tab === k ? 'bg-white/25' : 'bg-amber-500 text-white'}`}>{pending}</span>}</button>
+        ))}
+      </div>
+      {tab === 'requests' && <AlumniRequestsPanel />}
+      {tab === 'dashboard' && <AlumniDashboardPanel canDecide={canEdit} isHod={user?.role === 'hod'} onRequests={() => setParams({ tab: 'requests' })} />}
+      {tab === 'directory' && <>
       {s && (
         <div className="grid grid-cols-2 lg:grid-cols-6 gap-2">
           <div className={`${card} p-3`}><div className="text-xl font-black text-textPrimary">{s.total}</div><div className="text-[10px] font-bold text-textMuted">Alumni</div></div>
@@ -127,7 +143,7 @@ export const AlumniPage: React.FC = () => {
                 : rows.length === 0 ? <tr><td colSpan={6} className="py-8 text-center text-textMuted">No alumni yet. Import a passed-out batch to get started.</td></tr>
                 : rows.map(a => (
                   <tr key={a.id}>
-                    <td className="py-2.5 px-4"><div className="font-bold text-textPrimary">{a.name} {a.source === 'self' && <span className="text-[9px] font-bold text-emerald-600">✓ self-updated</span>}</div><div className="text-[10px] text-textMuted">{a.roll_number || '—'} · {a.department || '—'}</div></td>
+                    <td className="py-2.5 px-4"><div className="font-bold text-textPrimary">{a.name} {a.source === 'self' && <span className="text-[9px] font-bold text-emerald-600">✓ self-updated</span>}{a.account_status === 'approved' && <span className="ml-1 px-1.5 py-px rounded-full text-[9px] font-bold bg-brand-soft text-brand-primary">Signed up</span>}</div><div className="text-[10px] text-textMuted">{a.roll_number || '—'} · {a.department || '—'}</div></td>
                     <td className="py-2.5 px-3 text-textSecondary">{a.batch || '—'}</td>
                     <td className="py-2.5 px-3"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusTone[a.status]}`}>{a.status}</span></td>
                     <td className="py-2.5 px-3 text-textSecondary">{a.status === 'Higher Studies' ? `${a.course || ''}${a.institute ? ` · ${a.institute}` : ''}` : `${a.organization || '—'}${a.role_title ? ` · ${a.role_title}` : ''}`}
@@ -144,6 +160,7 @@ export const AlumniPage: React.FC = () => {
           </table>
         </div>
       </div>
+      </>}
       {editing && <AlumniForm initial={editing.id ? editing : undefined} onDone={() => { setEditing(null); refresh(); }} />}
     </div>
   );

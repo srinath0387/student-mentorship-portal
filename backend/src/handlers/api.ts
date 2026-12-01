@@ -36,6 +36,7 @@ import {
 } from '../lib/validation';
 import { extractAuth, requireAuth, requireRole, requireOwnerOrRole } from '../lib/authMiddleware';
 import { signSessionToken } from '../lib/sessionToken';
+import { ALUMNI_PORTAL_DDL, ALUMNI_OWN_FIELDS, HELP_OPTIONS, HELP_MODES, HELP_FREQUENCIES, FEEDBACK_RATINGS, FEEDBACK_TEXTS, cleanCareer, cleanHelp, cleanFeedback, cleanSignup, helpOffered, summariseFeedback, tempPassword } from '../lib/alumniPortal';
 import { compareAndUpgradePassword, hashPassword, BCRYPT_ROUNDS } from '../services/passwordService';
 import bcrypt from 'bcryptjs';
 
@@ -118,6 +119,13 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Global auth extraction — runs on every request, NEVER blocks.
 // Sets req.auth = { email, role, regNo } or null.
 app.use(extractAuth);
+// Alumni are outside the college: a signed-in alum reaches only the alumni portal and session upkeep.
+// (Many routes check only "signed in" and then decide by role; this keeps every one of them closed to alumni.)
+const ALUMNI_OPEN_PATHS = [/^\/alumni-me(\/|$)/, /^\/alumni-auth\//, /^\/auth\/session$/, /^\/auth\/validate-session$/];
+app.use((req: Request, res: Response, next) => {
+  if (req.auth?.role !== 'alumni' || ALUMNI_OPEN_PATHS.some(r => r.test(req.path))) return next();
+  res.status(403).json({ error: 'This page is not part of the alumni portal.' });
+});
 
 import path from 'path';
 import fs from 'fs';
@@ -9910,7 +9918,9 @@ app.get('/alumni', requireRole('admin', 'hod', 'principal', 'director', 'managem
     if (scope) { params.push(scope); where += ` AND department = ANY($${params.length})`; }
     if (req.query.department && req.query.department !== 'All') { params.push(String(req.query.department)); where += ` AND department = $${params.length}`; }
     if (req.query.batch && req.query.batch !== 'All') { params.push(String(req.query.batch)); where += ` AND batch = $${params.length}`; }
-    const all = await db.query(`SELECT * FROM alumni WHERE ${where} ORDER BY batch DESC NULLS LAST, name`, params);
+    await ensureAlumniPortal();
+    const all = await db.query(`SELECT alumni.*, (SELECT acc.status FROM alumni_accounts acc WHERE acc.alumni_id = alumni.id ORDER BY acc.id DESC LIMIT 1) AS account_status
+                                FROM alumni WHERE ${where} ORDER BY batch DESC NULLS LAST, name`, params);
     const q = String(req.query.search || '').toLowerCase();
     const status = String(req.query.status || 'All');
     const rows = all.rows.filter((a: any) => (status === 'All' || a.status === status) &&
@@ -10068,6 +10078,326 @@ app.put('/alumni/self/:token', async (req: Request, res: Response) => {
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// ============================================================================
+// Alumni portal — alumni sign in with a personal email and password; every account needs HOD approval.
+// An alum sees and edits only their own record (never the package), says how they can help, and gives
+// the yearly curriculum / programme-outcome feedback. Staff see everything; students never see alumni.
+// ============================================================================
+let alumniPortalReady: Promise<void> | null = null;
+function ensureAlumniPortal(): Promise<void> {
+  if (!alumniPortalReady) {
+    alumniPortalReady = (async () => {
+      await ensureAlumniTable();
+      for (const sql of ALUMNI_PORTAL_DDL) await db.query(sql);
+    })().catch(err => { alumniPortalReady = null; throw err; });
+  }
+  return alumniPortalReady;
+}
+const ipOf = (req: Request) => (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+const ALUMNI_STAFF = ['admin', 'hod', 'principal', 'director', 'management', 'program_chair'];
+/** Start of the academic year in progress (1 June) — "updated this year" counts from here */
+const ayStartIso = () => `${currentAcademicYear().slice(0, 4)}-06-01`;
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+// POST /alumni-auth/register — { roll_number, name, email, password, department?, batch?, phone? }
+app.post('/alumni-auth/register', async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    if (!checkRateLimit(`alumni_register_${ipOf(req)}`, 20, 10 * 60000).allowed) {
+      return res.status(429).json({ error: 'Too many requests from this network. Try again in a few minutes.' });
+    }
+    const c = cleanSignup(req.body);
+    if (!c.ok) return res.status(400).json({ error: c.error });
+    const v = c.v;
+    const mine = (await db.query('SELECT id, status FROM alumni_accounts WHERE LOWER(email) = $1', [v.email])).rows[0];
+    if (mine?.status === 'pending') return res.status(409).json({ error: 'A request with this email is already waiting for the HOD. You can sign in once it is approved.' });
+    if (mine && mine.status !== 'rejected') return res.status(409).json({ error: 'An account with this email already exists. Sign in instead.' });
+    const live = (await db.query(`SELECT 1 FROM alumni_accounts WHERE UPPER(roll_number) = $1 AND status IN ('pending', 'approved') AND LOWER(email) <> $2`, [v.roll_number, v.email])).rows[0];
+    if (live) return res.status(409).json({ error: `An account for ${v.roll_number} already exists. If you need to change its email, contact your department.` });
+    // What the college already knows about this roll number (the HOD compares it with what was entered)
+    const [st, al] = await Promise.all([
+      db.query('SELECT name, department, batch FROM students WHERE UPPER(roll_number) = $1 LIMIT 1', [v.roll_number]).catch(() => ({ rows: [] as any[] })),
+      db.query('SELECT name, department, batch FROM alumni WHERE UPPER(roll_number) = $1 LIMIT 1', [v.roll_number]),
+    ]);
+    const rec = al.rows[0] || st.rows[0] || null;
+    const fromRoll = getDeptFromRollNumber(v.roll_number);
+    const department = rec?.department || v.department || (fromRoll && fromRoll !== 'Unknown' ? fromRoll : null);
+    const batch = rec?.batch || v.batch || null;
+    const hash = await hashPassword(v.password);
+    const vals = [v.email, hash, v.roll_number, v.name, department, batch, v.phone || null, !!rec];
+    if (mine) {
+      await db.query(
+        `UPDATE alumni_accounts SET password_hash = $1, roll_number = $2, name = $3, department = $4, batch = $5, phone = $6, matched = $7,
+           status = 'pending', note = NULL, decided_by = NULL, decided_at = NULL, alumni_id = NULL, created_at = NOW() WHERE id = $8`, [...vals.slice(1), mine.id]);
+    } else {
+      await db.query(
+        `INSERT INTO alumni_accounts (email, password_hash, roll_number, name, department, batch, phone, matched) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, vals);
+    }
+    res.json({ success: true, department, message: `Your request has gone to the HOD${department ? ` of ${department}` : ''}. You can sign in once it is approved.` });
+  } catch (err: any) {
+    if (String(err.message).includes('duplicate')) return res.status(409).json({ error: 'An account for this roll number or email already exists.' });
+    res.status(500).json({ error: 'Could not send your request. Please try again.' });
+  }
+});
+
+// POST /alumni-auth/login — { email, password }
+app.post('/alumni-auth/login', async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    if (!checkRateLimit(`alumni_login_${email}_${ipOf(req)}`, 10, 60000).allowed) {
+      return res.status(429).json({ error: 'Too many sign-in attempts. Try again in a minute.' });
+    }
+    const acc = email ? (await db.query('SELECT * FROM alumni_accounts WHERE LOWER(email) = $1', [email])).rows[0] : null;
+    if (!acc || !password || !(await bcrypt.compare(password, acc.password_hash))) {
+      await pause(400);
+      return res.status(401).json({ error: 'Email or password is incorrect.' });
+    }
+    if (acc.status === 'pending') return res.status(403).json({ error: 'Your request is waiting for HOD approval. You can sign in once it is approved.' });
+    if (acc.status === 'rejected') return res.status(403).json({ error: `Your request was not approved${acc.note ? `: ${acc.note}` : ''}. Contact the department if this is a mistake.` });
+    if (acc.status !== 'approved') return res.status(403).json({ error: 'This account has been switched off by the department.' });
+    const token = signSessionToken({ role: 'alumni', email: acc.email, reg: acc.roll_number });
+    if (!token) return res.status(500).json({ error: 'Sign-in is temporarily unavailable. Please contact the department.' });
+    await db.query('UPDATE alumni_accounts SET last_login_at = NOW() WHERE id = $1', [acc.id]);
+    const a = acc.alumni_id ? (await db.query('SELECT name, department, batch FROM alumni WHERE id = $1', [acc.alumni_id])).rows[0] : null;
+    res.json({ token, alumni: { email: acc.email, name: a?.name || acc.name, roll_number: acc.roll_number, department: a?.department || acc.department, batch: a?.batch || acc.batch } });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Sign-in failed. Please try again.' });
+  }
+});
+
+/** The signed-in alum's account and alumni record */
+async function myAlumni(req: Request) {
+  await ensureAlumniPortal();
+  const acc = (await db.query(`SELECT * FROM alumni_accounts WHERE LOWER(email) = LOWER($1) AND status = 'approved'`, [req.auth!.email])).rows[0];
+  if (!acc?.alumni_id) return null;
+  const rec = (await db.query('SELECT * FROM alumni WHERE id = $1', [acc.alumni_id])).rows[0];
+  return rec ? { acc, rec } : null;
+}
+const ownView = (rec: any) => {
+  const out: any = { name: rec.name, roll_number: rec.roll_number, department: rec.department, batch: rec.batch,
+    career: cleanCareer(rec.career), help: cleanHelp(rec.help), self_updated_at: rec.self_updated_at };
+  for (const k of ALUMNI_OWN_FIELDS) out[k] = rec[k] ?? '';
+  return out;
+};
+
+// GET /alumni-me — my record, how I help, and this year's feedback status
+app.get('/alumni-me', requireRole('alumni'), async (req: Request, res: Response) => {
+  try {
+    const me = await myAlumni(req);
+    if (!me) return res.status(404).json({ error: 'Your alumni record was not found. Contact the department.' });
+    const ay = currentAcademicYear();
+    const fb = (await db.query('SELECT updated_at FROM alumni_feedback WHERE alumni_id = $1 AND academic_year = $2', [me.rec.id, ay])).rows[0];
+    res.json({
+      email: me.acc.email, record: ownView(me.rec),
+      options: { statuses: ALUMNI_STATUSES, help: HELP_OPTIONS, modes: HELP_MODES, frequencies: HELP_FREQUENCIES },
+      feedback: { academic_year: ay, submitted_at: fb?.updated_at || null },
+    });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /alumni-me — { ...own fields, career, help }
+app.put('/alumni-me', requireRole('alumni'), async (req: Request, res: Response) => {
+  try {
+    const me = await myAlumni(req);
+    if (!me) return res.status(404).json({ error: 'Your alumni record was not found. Contact the department.' });
+    const all = cleanAlumni(req.body || {});
+    const v: Record<string, any> = {};
+    for (const k of ALUMNI_OWN_FIELDS) if (k in all) v[k] = all[k];
+    v.career = JSON.stringify(cleanCareer(req.body?.career));
+    v.help = JSON.stringify(cleanHelp(req.body?.help));
+    const keys = Object.keys(v);
+    const r = await db.query(
+      `UPDATE alumni SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(', ')}, source = 'self', updated_by = $${keys.length + 1},
+         self_updated_at = NOW(), updated_at = NOW() WHERE id = $${keys.length + 2} RETURNING *`,
+      [...Object.values(v), req.auth!.email, me.rec.id]);
+    res.json({ success: true, record: ownView(r.rows[0]) });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /alumni-me/password — { current_password, new_password } → a fresh token (older sign-ins end)
+app.put('/alumni-me/password', requireRole('alumni'), async (req: Request, res: Response) => {
+  try {
+    const me = await myAlumni(req);
+    if (!me) return res.status(404).json({ error: 'Account not found.' });
+    if (!(await bcrypt.compare(String(req.body?.current_password || ''), me.acc.password_hash))) return res.status(400).json({ error: 'Your current password is incorrect.' });
+    const next = String(req.body?.new_password || '');
+    const check = cleanSignup({ roll_number: me.acc.roll_number, name: me.acc.name, email: me.acc.email, password: next });
+    if (!check.ok) return res.status(400).json({ error: check.error });
+    // sign-ins from before this moment end; the token issued now stays valid
+    await db.query('UPDATE alumni_accounts SET password_hash = $1, password_changed_at = NOW() WHERE id = $2', [await hashPassword(next), me.acc.id]);
+    res.json({ success: true, token: signSessionToken({ role: 'alumni', email: me.acc.email, reg: me.acc.roll_number }) });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// GET / PUT /alumni-me/feedback — this academic year's feedback on the programme
+app.get('/alumni-me/feedback', requireRole('alumni'), async (req: Request, res: Response) => {
+  try {
+    const me = await myAlumni(req);
+    if (!me) return res.status(404).json({ error: 'Your alumni record was not found.' });
+    const ay = currentAcademicYear();
+    const fb = (await db.query('SELECT answers, updated_at FROM alumni_feedback WHERE alumni_id = $1 AND academic_year = $2', [me.rec.id, ay])).rows[0];
+    res.json({ academic_year: ay, questions: { ratings: FEEDBACK_RATINGS, texts: FEEDBACK_TEXTS }, answers: fb?.answers || null, submitted_at: fb?.updated_at || null });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+app.put('/alumni-me/feedback', requireRole('alumni'), async (req: Request, res: Response) => {
+  try {
+    const me = await myAlumni(req);
+    if (!me) return res.status(404).json({ error: 'Your alumni record was not found.' });
+    const answers = cleanFeedback(req.body?.answers);
+    if (Object.keys(answers.ratings).length < FEEDBACK_RATINGS.length) return res.status(400).json({ error: 'Rate every statement from 1 to 5 before sending.' });
+    const r = await db.query(
+      `INSERT INTO alumni_feedback (alumni_id, department, batch, academic_year, answers) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (alumni_id, academic_year) DO UPDATE SET answers = EXCLUDED.answers, department = EXCLUDED.department, batch = EXCLUDED.batch, updated_at = NOW()
+       RETURNING updated_at`, [me.rec.id, me.rec.department, me.rec.batch, currentAcademicYear(), JSON.stringify(answers)]);
+    res.json({ success: true, submitted_at: r.rows[0].updated_at });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// ── Staff: sign-up requests ──
+// GET /alumni-accounts?status=pending|approved|rejected|disabled|all
+app.get('/alumni-accounts', requireRole('admin', 'hod'), async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    const scope = alumniScope(req); const params: any[] = []; let where = 'TRUE';
+    if (scope) { params.push(scope); where += ` AND acc.department = ANY($${params.length})`; }
+    const status = String(req.query.status || 'pending');
+    const counts = await db.query(`SELECT acc.status, COUNT(*)::int AS n FROM alumni_accounts acc WHERE ${where} GROUP BY acc.status`, params);
+    if (status !== 'all') { params.push(status); where += ` AND acc.status = $${params.length}`; }
+    const r = await db.query(
+      `SELECT acc.id, acc.email, acc.roll_number, acc.name, acc.department, acc.batch, acc.phone, acc.matched, acc.status, acc.note,
+              acc.created_at, acc.decided_by, acc.decided_at, acc.last_login_at,
+              COALESCE(al.name, st.name) AS record_name, COALESCE(al.batch, st.batch) AS record_batch, COALESCE(al.department, st.department) AS record_department
+         FROM alumni_accounts acc
+         LEFT JOIN alumni al ON UPPER(al.roll_number) = UPPER(acc.roll_number)
+         LEFT JOIN LATERAL (SELECT name, batch, department FROM students s WHERE UPPER(s.roll_number) = UPPER(acc.roll_number) LIMIT 1) st ON TRUE
+        WHERE ${where} ORDER BY acc.created_at DESC LIMIT 500`, params);
+    res.json({ counts: Object.fromEntries(counts.rows.map((x: any) => [x.status, x.n])), accounts: r.rows });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+async function scopedAccount(req: Request, res: Response) {
+  await ensureAlumniPortal();
+  const acc = (await db.query('SELECT * FROM alumni_accounts WHERE id = $1', [req.params.id])).rows[0];
+  if (!acc) { res.status(404).json({ error: 'Request not found' }); return null; }
+  const scope = alumniScope(req);
+  if (scope && !scope.includes(acc.department)) { res.status(403).json({ error: 'This alum belongs to another department' }); return null; }
+  return acc;
+}
+
+// POST /alumni-accounts/:id/decision — { decision: approve | reject | disable | enable, note? }
+app.post('/alumni-accounts/:id/decision', requireRole('admin', 'hod'), async (req: Request, res: Response) => {
+  try {
+    const acc = await scopedAccount(req, res);
+    if (!acc) return;
+    const decision = String(req.body?.decision || '');
+    const note = String(req.body?.note || '').trim().slice(0, 300) || null;
+    const by = req.auth!.email;
+    if (decision === 'reject') {
+      if (acc.status !== 'pending') return res.status(409).json({ error: 'Only a waiting request can be turned down.' });
+      await db.query(`UPDATE alumni_accounts SET status = 'rejected', note = $2, decided_by = $3, decided_at = NOW() WHERE id = $1`, [acc.id, note, by]);
+      return res.json({ success: true, message: `${acc.name}'s request was turned down.` });
+    }
+    if (decision === 'disable' || decision === 'enable') {
+      if (decision === 'disable' ? acc.status !== 'approved' : acc.status !== 'disabled') return res.status(409).json({ error: 'Nothing to change.' });
+      await db.query(`UPDATE alumni_accounts SET status = $2, decided_by = $3, decided_at = NOW() WHERE id = $1`, [acc.id, decision === 'disable' ? 'disabled' : 'approved', by]);
+      return res.json({ success: true, message: decision === 'disable' ? `${acc.name} can no longer sign in.` : `${acc.name} can sign in again.` });
+    }
+    if (decision !== 'approve') return res.status(400).json({ error: 'decision must be approve, reject, disable or enable' });
+    if (acc.status !== 'pending') return res.status(409).json({ error: 'This request has already been decided.' });
+    // Link to the alumni record for this roll number, creating it from the student record when there is none
+    const result = await db.transaction(async (client: any) => {
+      const existing = (await client.query('SELECT id, email FROM alumni WHERE UPPER(roll_number) = UPPER($1) FOR UPDATE', [acc.roll_number])).rows[0];
+      let alumniId = existing?.id;
+      if (!alumniId) {
+        const st = (await client.query('SELECT name, department, batch, phone, linkedin_url FROM students WHERE UPPER(roll_number) = UPPER($1) LIMIT 1', [acc.roll_number]).catch(() => ({ rows: [] as any[] }))).rows[0];
+        alumniId = (await client.query(
+          `INSERT INTO alumni (roll_number, name, email, phone, department, batch, status, linkedin_url, source, updated_by)
+           VALUES ($1,$2,$3,$4,$5,$6,'Other',$7,'self',$8) RETURNING id`,
+          [acc.roll_number.toUpperCase(), st?.name || acc.name, acc.email, acc.phone || st?.phone || null, st?.department || acc.department, st?.batch || acc.batch, st?.linkedin_url || null, by])).rows[0].id;
+      } else if (!existing.email) {
+        await client.query('UPDATE alumni SET email = $1 WHERE id = $2', [acc.email, alumniId]);
+      }
+      await client.query(`UPDATE alumni_accounts SET status = 'approved', alumni_id = $2, note = $3, decided_by = $4, decided_at = NOW() WHERE id = $1`, [acc.id, alumniId, note, by]);
+      return alumniId;
+    });
+    res.json({ success: true, alumni_id: result, message: `${acc.name} can now sign in with ${acc.email}.` });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /alumni-accounts/:id/reset-password — a temporary password for the HOD to pass on
+app.post('/alumni-accounts/:id/reset-password', requireRole('admin', 'hod'), async (req: Request, res: Response) => {
+  try {
+    const acc = await scopedAccount(req, res);
+    if (!acc) return;
+    if (acc.status !== 'approved') return res.status(409).json({ error: 'Only an approved account can have its password reset.' });
+    const pw = tempPassword(n => crypto.randomInt(n));
+    await db.query('UPDATE alumni_accounts SET password_hash = $1, password_changed_at = NOW() WHERE id = $2', [await hashPassword(pw), acc.id]);
+    res.json({ success: true, password: pw });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// ── Staff: alumni dashboard ──
+// GET /alumni-dashboard?department=&batch=&ay= — coverage, outcomes, who can help, and feedback
+app.get('/alumni-dashboard', requireRole(...ALUMNI_STAFF), async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    const scope = alumniScope(req); const params: any[] = []; let where = 'TRUE';
+    if (scope) { params.push(scope); where += ` AND a.department = ANY($${params.length})`; }
+    if (req.query.department && req.query.department !== 'All') { params.push(String(req.query.department)); where += ` AND a.department = $${params.length}`; }
+    if (req.query.batch && req.query.batch !== 'All') { params.push(String(req.query.batch)); where += ` AND a.batch = $${params.length}`; }
+    const since = ayStartIso();
+    const rows = (await db.query(
+      `SELECT a.id, a.name, a.roll_number, a.department, a.batch, a.status, a.organization, a.role_title, a.institute, a.course, a.country,
+              a.location, a.linkedin_url, a.email, a.phone, a.career, a.help, a.self_updated_at,
+              acc.status AS account_status
+         FROM alumni a LEFT JOIN alumni_accounts acc ON acc.alumni_id = a.id AND acc.status IN ('approved', 'disabled')
+        WHERE ${where} ORDER BY a.batch DESC NULLS LAST, a.name`, params)).rows;
+    const updatedThisYear = (x: any) => x.self_updated_at && new Date(x.self_updated_at).toISOString().slice(0, 10) >= since;
+    const batches = new Map<string, any>();
+    const companies: Record<string, number> = {}; const countries: Record<string, number> = {};
+    for (const x of rows) {
+      const b = x.batch || 'Unknown';
+      const s = batches.get(b) || { batch: b, total: 0, accounts: 0, updated: 0, Employed: 0, 'Higher Studies': 0, Entrepreneur: 0, Preparing: 0, Other: 0 };
+      s.total++; if (x.account_status === 'approved') s.accounts++; if (updatedThisYear(x)) s.updated++;
+      s[ALUMNI_STATUSES.includes(x.status) ? x.status : 'Other']++;
+      batches.set(b, s);
+      if (x.status === 'Employed' && x.organization) companies[x.organization] = (companies[x.organization] || 0) + 1;
+      if (x.status === 'Higher Studies' && x.country) countries[x.country] = (countries[x.country] || 0) + 1;
+    }
+    const pool = rows.map((x: any) => ({ x, help: cleanHelp(x.help), career: cleanCareer(x.career) }))
+      .filter(({ help }) => helpOffered(help).length)
+      .map(({ x, help, career }) => ({
+        id: x.id, name: x.name, batch: x.batch, department: x.department, status: x.status,
+        where: x.status === 'Higher Studies' ? [x.course, x.institute].filter(Boolean).join(', ') : [x.role_title, x.organization].filter(Boolean).join(', '),
+        location: [x.location, x.country].filter(Boolean).join(', '),
+        offers: helpOffered(help).map(k => ({ key: k, mode: help[k].mode, freq: help[k].freq })),
+        topics: help.topics, skills: career.skills, email: x.email, phone: x.phone, linkedin_url: x.linkedin_url,
+      }));
+    // feedback for one academic year
+    const years = (await db.query(`SELECT DISTINCT f.academic_year FROM alumni_feedback f JOIN alumni a ON a.id = f.alumni_id WHERE ${where} ORDER BY 1 DESC`, params)).rows.map((r: any) => r.academic_year);
+    const ay = String(req.query.ay || years[0] || currentAcademicYear());
+    const fb = (await db.query(`SELECT f.answers, a.batch FROM alumni_feedback f JOIN alumni a ON a.id = f.alumni_id WHERE ${where} AND f.academic_year = $${params.length + 1}`, [...params, ay])).rows;
+    let pending = 0;
+    if (['admin', 'hod'].includes(req.auth!.role)) {
+      const pp: any[] = []; let pw = `status = 'pending'`;
+      if (scope) { pp.push(scope); pw += ` AND department = ANY($1)`; }
+      pending = (await db.query(`SELECT COUNT(*)::int AS n FROM alumni_accounts WHERE ${pw}`, pp)).rows[0]?.n || 0;
+    }
+    res.json({
+      academic_year_start: since, pending_requests: pending,
+      totals: { alumni: rows.length, accounts: rows.filter((x: any) => x.account_status === 'approved').length, updated: rows.filter(updatedThisYear).length, helpers: pool.length },
+      batches: [...batches.values()].sort((a, b) => String(b.batch).localeCompare(String(a.batch))),
+      top_companies: Object.entries(companies).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([name, n]) => ({ name, n })),
+      study_countries: Object.entries(countries).sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n })),
+      pool, help_options: HELP_OPTIONS,
+      feedback: { academic_year: ay, years, ...summariseFeedback(fb) },
+      batch_list: Array.from(new Set(rows.map((x: any) => x.batch).filter(Boolean))).sort().reverse(),
+    });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
 
 // ============================================================================

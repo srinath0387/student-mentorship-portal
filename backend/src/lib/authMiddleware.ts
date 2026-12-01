@@ -236,6 +236,26 @@ export async function extractAuth(req: Request, _res: Response, next: NextFuncti
         return next();
       }
 
+      // Alumni: the account must still be approved, and signed in after its last password change
+      if (demoRole === 'alumni' && email && session.reg) {
+        if (db.isMock) {
+          req.auth = { email, role: 'alumni', regNo: session.reg, department: getDeptFromRollNumber(session.reg) || undefined };
+          return next();
+        }
+        try {
+          const r = await db.query(
+            `SELECT acc.roll_number, acc.name, acc.status, acc.password_changed_at, COALESCE(a.department, acc.department) AS department
+               FROM alumni_accounts acc LEFT JOIN alumni a ON a.id = acc.alumni_id
+              WHERE LOWER(acc.email) = LOWER($1) LIMIT 1`, [email]);
+          const acc = r.rows[0];
+          const changed = acc?.password_changed_at ? new Date(acc.password_changed_at).getTime() > (session.iat + 1) * 1000 : false;
+          if (acc && acc.status === 'approved' && !changed && String(acc.roll_number).toUpperCase() === session.reg) {
+            req.auth = { email, role: 'alumni', regNo: session.reg, department: acc.department || undefined, name: acc.name } as any;
+          }
+        } catch { /* table missing or db error → not signed in */ }
+        return next();
+      }
+
       if (demoRole === 'admin' && email) {
         let adminDept: string | undefined;
         let superAdmin = false;

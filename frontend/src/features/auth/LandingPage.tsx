@@ -64,6 +64,14 @@ const ALL_ROLES: RoleOption[] = [
     description: 'Track student academic progress, attendance & mentor reviews',
   },
   {
+    id: 'alumni',
+    title: 'Alumni',
+    category: 'staff_student',
+    icon: GraduationCap,
+    accentColor: 'text-orange-600 bg-orange-50 border-orange-200',
+    description: 'Keep your career up to date, help juniors & share programme feedback',
+  },
+  {
     id: 'faculty',
     title: 'Faculty',
     category: 'staff_student',
@@ -189,7 +197,8 @@ export const LandingPage: React.FC = () => {
     setIdentifier('');
     setPassword('');
   };
-  const openCard = () => { setRegisterMode(false); setFlipped(true); };
+  // Alumni sign in with a personal email on their own page
+  const openCard = () => { if (selectedRole?.id === 'alumni') { navigate('/alumni-login'); return; } setRegisterMode(false); setFlipped(true); };
   const closeCard = () => { setFlipped(false); setRegisterMode(false); setErrorMessage(null); setNeedDept(false); };
 
   // ── Forgot Password Handlers ──

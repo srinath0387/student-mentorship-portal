@@ -403,7 +403,7 @@ describe('FT010 alumni', () => {
   ];
 
   it('lists with analytics and never exposes self-update tokens', async () => {
-    routeDb([['SELECT * FROM alumni WHERE', rows]]);
+    routeDb([['SELECT alumni.*, (SELECT acc.status FROM alumni_accounts', rows]]);
     const res = await request(app).get('/alumni').set('Authorization', ADMIN());
     expect(res.status).toBe(200);
     expect(res.body.summary).toMatchObject({ total: 3, by_status: { Employed: 2, 'Higher Studies': 1 }, self_updated: 1, top_employers: [{ name: 'Infosys', n: 2 }] });

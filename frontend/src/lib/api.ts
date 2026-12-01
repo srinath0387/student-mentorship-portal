@@ -1244,6 +1244,24 @@ export const api = {
   getAlumniSelfLink: async (id: number) => fetchWithAuth(`/alumni/${id}/self-link`, { method: 'POST' }),
   getAlumniSelf: async (token: string) => fetchWithAuth(`/alumni/self/${encodeURIComponent(token)}`),
   updateAlumniSelf: async (token: string, data: any) => fetchWithAuth(`/alumni/self/${encodeURIComponent(token)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  // Alumni portal — alumni sign in with a personal email; every account needs HOD approval
+  alumniRegister: async (data: any): Promise<{ success: boolean; message: string }> => fetchWithAuth('/alumni-auth/register', { method: 'POST', body: JSON.stringify(data) }),
+  alumniLogin: async (email: string, password: string): Promise<{ token: string; alumni: { email: string; name: string; roll_number: string; department: string; batch: string } }> =>
+    fetchWithAuth('/alumni-auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  getAlumniMe: async () => fetchWithAuth('/alumni-me'),
+  saveAlumniMe: async (data: any) => fetchWithAuth('/alumni-me', { method: 'PUT', body: JSON.stringify(data) }),
+  changeAlumniPassword: async (current_password: string, new_password: string): Promise<{ success: boolean; token: string }> =>
+    fetchWithAuth('/alumni-me/password', { method: 'PUT', body: JSON.stringify({ current_password, new_password }) }),
+  getAlumniFeedback: async () => fetchWithAuth('/alumni-me/feedback'),
+  saveAlumniFeedback: async (answers: any) => fetchWithAuth('/alumni-me/feedback', { method: 'PUT', body: JSON.stringify({ answers }) }),
+  getAlumniAccounts: async (status = 'pending') => fetchWithAuth(`/alumni-accounts?status=${encodeURIComponent(status)}`),
+  decideAlumniAccount: async (id: number, decision: 'approve' | 'reject' | 'disable' | 'enable', note?: string) =>
+    fetchWithAuth(`/alumni-accounts/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, note }) }),
+  resetAlumniPassword: async (id: number): Promise<{ password: string }> => fetchWithAuth(`/alumni-accounts/${id}/reset-password`, { method: 'POST' }),
+  getAlumniDashboard: async (params: { department?: string; batch?: string; ay?: string } = {}) => {
+    const q = new URLSearchParams(); Object.entries(params).forEach(([k, v]) => { if (v && v !== 'All') q.set(k, v); });
+    return fetchWithAuth(`/alumni-dashboard?${q.toString()}`);
+  },
 
   // ── CO-PO attainment ──
   getObeCourses: async () => fetchWithAuth('/obe/courses'),
