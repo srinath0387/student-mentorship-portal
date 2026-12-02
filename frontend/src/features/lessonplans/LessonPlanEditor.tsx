@@ -6,6 +6,7 @@ import { api } from '../../lib/api';
 import { uploadAcademicFile } from '../../lib/academicFiles';
 import { fmtD } from '../../lib/pdfReport';
 import { CoverageBar, StatusChip, Topic, autoSchedule, btnGhost, btnPrimary, card, input, lessonPlanExcel, lessonPlanPdf, lessonPlanWord, todayIso } from './lessonPlanShared';
+import { MethodPicker } from './teachingMethods';
 import { SyllabusEditor } from './SyllabusEditor';
 import { SessionPlanDialog } from './SessionPlanDialog';
 import { ExecutionPlanTab } from './ExecutionPlanTab';
@@ -240,7 +241,7 @@ export function LessonPlanEditor({ allotmentId, onBack, initialTab }: { allotmen
               <table className="w-full text-xs">
                 <thead className="bg-surface-2 text-[10px] uppercase font-bold text-textSecondary">
                   <tr><th className="px-2 py-2 w-14">Unit</th><th className="px-2 py-2 text-left">Unit title</th><th className="px-2 py-2 text-left min-w-[240px]">Topic</th><th className="px-2 py-2 w-16">Periods</th>
-                    <th className="px-2 py-2 w-32">Planned date</th><th className="px-2 py-2 w-20">CO</th><th className="px-2 py-2 w-36">Method</th>{canEdit && <th className="w-8" />}</tr>
+                    <th className="px-2 py-2 w-32">Planned date</th><th className="px-2 py-2 w-20">CO</th><th className="px-2 py-2 w-44">Method</th>{canEdit && <th className="w-8" />}</tr>
                 </thead>
                 <tbody className="divide-y divide-borderLine">
                   {f.topics.map(t => (
@@ -252,8 +253,7 @@ export function LessonPlanEditor({ allotmentId, onBack, initialTab }: { allotmen
                       <td className="px-1 py-1"><input disabled={!canEdit} type="date" className={`${input} w-full`} value={t.planned_date || ''} onChange={e => updTopic(t.id, { planned_date: e.target.value || null })} /></td>
                       <td className="px-1 py-1"><select disabled={!canEdit} className={`${input} w-full`} value={t.co || ''} onChange={e => updTopic(t.id, { co: e.target.value || null })}>
                         <option value="">—</option>{coCodes.map(c => <option key={c} value={c}>{c}</option>)}</select></td>
-                      <td className="px-1 py-1"><select disabled={!canEdit} className={`${input} w-full`} value={t.method || ''} onChange={e => updTopic(t.id, { method: e.target.value || null })}>
-                        <option value="">—</option>{(data.methods || []).map((m: string) => <option key={m} value={m}>{m}</option>)}</select></td>
+                      <td className="px-1 py-1"><MethodPicker disabled={!canEdit} value={t.method} options={data.methods?.length ? data.methods : undefined} onChange={v => updTopic(t.id, { method: v || null })} /></td>
                       {canEdit && <td className="px-1"><button onClick={() => upd({ topics: f.topics.filter(x => x.id !== t.id) })} className="p-1 text-textMuted hover:text-rose-600" aria-label="Remove topic"><Trash2 className="w-3.5 h-3.5" /></button></td>}
                     </tr>
                   ))}

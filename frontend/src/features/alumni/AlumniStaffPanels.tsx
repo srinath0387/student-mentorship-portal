@@ -4,7 +4,7 @@
  */
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, KeyRound, Linkedin, Mail, Phone, Search, UserX, X } from 'lucide-react';
+import { Check, Copy, KeyRound, Linkedin, Mail, Phone, Search, Undo2, UserX } from 'lucide-react';
 import { api } from '../../lib/api';
 import { BouncingDots } from '../../components/common/BouncingDots';
 import { VALID_DEPARTMENT_NAMES } from '../../lib/validation/auth';
@@ -18,7 +18,14 @@ const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z ]/g, '
 const sameName = (a: string, b: string) => { const x = norm(a); const y = new Set(norm(b)); const hit = x.filter(w => y.has(w)).length; return hit >= Math.min(2, x.length, y.size); };
 
 // ─────────────────────────────── Sign-up requests ───────────────────────────────
-const STATUS_TABS: [string, string][] = [['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Turned down'], ['disabled', 'Switched off']];
+/** Ready reasons for sending a request back; the alum reads the reason when they try to sign in */
+const SEND_BACK_REASONS = [
+  'Roll number not found in our records. Check it and send the request again.',
+  'Your name does not match the college record. Use your name as on your certificates.',
+  'You belong to another department. Choose the right department and send it again.',
+  'You already have an account. Sign in with the email you used before, or ask us to reset the password.',
+];
+const STATUS_TABS: [string, string][] = [['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Sent back'], ['disabled', 'Switched off']];
 
 export function AlumniRequestsPanel() {
   const qc = useQueryClient();
@@ -43,7 +50,7 @@ export function AlumniRequestsPanel() {
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-textSecondary">Alumni sign in with a personal email. Check each request against the college record before approving: an approved alum can see and edit only their own record.</p>
+      <p className="text-xs text-textSecondary">Alumni sign in with a personal email. Check each request against the college record before approving: an approved alum can see and edit only their own record. If something is wrong, <b>Send back</b> the request with a reason; the alum can correct it and ask again.</p>
       <div className="flex flex-wrap gap-1.5" role="tablist">
         {STATUS_TABS.map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={status === k} onClick={() => { setStatus(k); setMsg(null); setTemp(null); }}
@@ -80,14 +87,23 @@ export function AlumniRequestsPanel() {
                       <td className="py-2.5 px-3 text-right">
                         <div className="inline-flex flex-wrap justify-end gap-1">
                           {status === 'pending' && (rejecting?.id === a.id ? (
-                            <div className="flex flex-wrap gap-1 justify-end">
-                              <input aria-label="Reason (shown to the alum)" autoFocus value={rejecting?.note ?? ''} onChange={e => setRejecting({ id: a.id, note: e.target.value })} placeholder="Reason (shown to the alum)" className={`${input} w-48`} />
-                              <button type="button" className={`${btn} text-rose-700`} disabled={decide.isPending} onClick={() => decide.mutate({ id: a.id, decision: 'reject', note: rejecting?.note })}>Turn down</button>
-                              <button type="button" className={btn} onClick={() => setRejecting(null)}>Cancel</button>
+                            <div className="text-left max-w-[300px] ml-auto space-y-1.5">
+                              <p className="text-[11px] text-textSecondary">Send back to {a.name} with a reason. They read it when they try to sign in, and can correct their details and ask again.</p>
+                              <div className="flex flex-col gap-1">
+                                {SEND_BACK_REASONS.map(r => (
+                                  <button key={r} type="button" onClick={() => setRejecting({ id: a.id, note: r })}
+                                    className={`text-left px-2 py-1 rounded-lg border text-[10px] ${rejecting?.note === r ? 'border-brand-primary bg-brand-primary/10 text-textPrimary' : 'border-borderLine text-textSecondary hover:bg-surface-2'}`}>{r}</button>
+                                ))}
+                              </div>
+                              <textarea aria-label="Reason (shown to the alum)" autoFocus rows={2} maxLength={300} value={rejecting?.note ?? ''} onChange={e => setRejecting({ id: a.id, note: e.target.value })} placeholder="Or write your own reason" className={`${input} w-full`} />
+                              <div className="flex gap-1 justify-end">
+                                <button type="button" className={btn} onClick={() => setRejecting(null)}>Cancel</button>
+                                <button type="button" className={`${btn} bg-amber-600 text-white border-amber-600 hover:bg-amber-600 hover:opacity-90`} disabled={decide.isPending || !rejecting?.note.trim()} onClick={() => decide.mutate({ id: a.id, decision: 'reject', note: rejecting?.note.trim() })}><Undo2 className="w-3 h-3" />Send back</button>
+                              </div>
                             </div>
                           ) : <>
                             <button type="button" className={`${btn} bg-brand-primary text-white border-brand-primary hover:bg-brand-primary hover:opacity-90`} disabled={decide.isPending} onClick={() => decide.mutate({ id: a.id, decision: 'approve' })}><Check className="w-3 h-3" />Approve</button>
-                            <button type="button" className={btn} onClick={() => setRejecting({ id: a.id, note: '' })}><X className="w-3 h-3" />Turn down</button>
+                            <button type="button" className={btn} title="Return the request with a reason, so the alum can correct it" onClick={() => setRejecting({ id: a.id, note: '' })}><Undo2 className="w-3 h-3" />Send back</button>
                           </>)}
                           {status === 'approved' && <>
                             <button type="button" className={btn} disabled={reset.isPending} onClick={() => reset.mutate(a.id)}><KeyRound className="w-3 h-3" />Reset password</button>

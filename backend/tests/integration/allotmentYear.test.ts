@@ -188,6 +188,18 @@ d('Allotments by academic year (real Postgres)', () => {
     expect(d.initial).toMatchObject({ vision: 'Design sound databases', class_section: '' });
   });
 
+  it('keeps a topic taught more than one way ("PPT cum Demonstration")', async () => {
+    const res = await request(app).put(`/lesson-plans/allotment/${ids.dbms_next}`).set('Authorization', FACULTY()).send({
+      topics: [
+        { id: 'tM1', unit: 1, topic: 'ER model', periods: 2, co: 'CO1', method: 'ppt cum demonstration' },
+        { id: 'tM2', unit: 1, topic: 'Keys', periods: 1, co: 'CO1', method: 'Chalk & Talk, Role play, chalk & talk' },
+        { id: 'tM3', unit: 1, topic: 'Normal forms', periods: 1, co: 'CO2', method: '' },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.topics.map((t: any) => t.method)).toEqual(['PPT cum Demonstration', 'Chalk & Talk cum Role play', null]);
+  });
+
   it('shows a student their latest year by default, and earlier years on request', async () => {
     await pool.query(`INSERT INTO subject_rosters (allotment_id, roll_number) VALUES ($1, '24091A0501')`, [ids.dbms_now]);
     const res = await request(app).get('/attendance/student/24091A0501').set('Authorization', ADMIN());

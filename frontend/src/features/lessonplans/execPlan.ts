@@ -8,6 +8,7 @@ import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import { branchShort } from './collegeFormat';
 import { Topic } from './lessonPlanShared';
+import { joinMethods, splitMethods } from './methodText';
 
 export type Initial = Record<InitialKey, string>;
 export type InitialKey = 'faculty_name' | 'short_code' | 'subject_title' | 'class_section' | 'strength' | 'sem_start' | 'sem_end' | 'teaching_weeks'
@@ -142,7 +143,11 @@ export function prefillExecPlan(c: PrefillContext): ExecPlan {
     hours: unitHours[i] ? String(unitHours[i]) : '', ...unitSplit[i], tool: '', evidence: '',
   } : emptyBrief(i + 1));
 
-  return { initial, brief, weekly: spreadWeeks(units, weeks || 12, hpw), experts: [emptyExpert(), emptyExpert()], teams: Array.from({ length: weeks || 12 }, (_, i) => emptyTeam(i + 1)) };
+  // Each week's CO and method from the lesson-plan topics it covers; the unit's COs where none match
+  const spread = spreadWeeks(units, weeks || 12, hpw);
+  const fromLp = fillFromLessonPlan({ initial, brief, weekly: spread.map(r => ({ ...r, co: '' })), experts: [], teams: [] }, topics).plan.weekly;
+  const weekly = fromLp.map((r, i) => (r.co ? r : { ...r, co: spread[i].co }));
+  return { initial, brief, weekly, experts: [emptyExpert(), emptyExpert()], teams: Array.from({ length: weeks || 12 }, (_, i) => emptyTeam(i + 1)) };
 }
 
 /** Spread the units' topics evenly across the teaching weeks (by hours), unit by unit. */
@@ -168,6 +173,54 @@ export function spreadWeeks(units: { title: string; topics: string[]; hours: num
   }
   if (hpw) split7030Rows(rows.map(() => hpw)).forEach((s, i) => { rows[i].classroom = s.classroom; rows[i].online = s.online; });
   return rows;
+}
+
+const words = (s: string) => ` ${String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+const coList = (ts: Topic[]) => [...new Set(ts.flatMap(t => String(t.co || '').toUpperCase().split(/[\s,/&]+/)).filter(Boolean))]
+  .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+/** The methods used most often, at most three */
+const methodList = (ts: Topic[]) => {
+  const count = new Map<string, number>();
+  ts.forEach(t => splitMethods(t.method).forEach(m => count.set(m, (count.get(m) || 0) + 1)));
+  return [...count].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m]) => m);
+};
+/** The lesson-plan topics a weekly row covers: by topic name, else by the units it names ("Unit 2: …") */
+export function topicsOfWeek(row: Pick<WeeklyRow, 'topic'>, topics: Topic[]): Topic[] {
+  const text = words(row.topic);
+  if (!text.trim()) return [];
+  const named = topics.filter(t => { const k = words(t.topic); return k.trim().length >= 3 && text.includes(k); });
+  if (named.length) return named;
+  const units = [...String(row.topic).matchAll(/unit\s*-?\s*(\d+)/gi)].map(m => Number(m[1]));
+  return topics.filter(t => units.includes(Number(t.unit)));
+}
+
+/**
+ * Empty CO and classroom-method cells (Weekly Plan) and empty CO cells (Brief Plan), from the lesson plan.
+ * Cells the faculty filled are never changed.
+ */
+export function fillFromLessonPlan(p: ExecPlan, lessonTopics: Topic[] | null | undefined): { plan: ExecPlan; filled: number } {
+  const topics = (lessonTopics || []).filter(t => t?.topic && (t.co || t.method));
+  if (!topics.length) return { plan: p, filled: 0 };
+  let filled = 0;
+  const weekly = p.weekly.map(r => {
+    const needCo = !String(r.co || '').trim(); const needMethod = !String(r.method || '').trim();
+    if (!needCo && !needMethod) return r;
+    const hit = topicsOfWeek(r, topics);
+    if (!hit.length) return r;
+    const co = needCo ? coList(hit).join(' / ') : r.co;
+    const method = needMethod ? joinMethods(methodList(hit)) : r.method;
+    filled += (needCo && co ? 1 : 0) + (needMethod && method ? 1 : 0);
+    return co === r.co && method === r.method ? r : { ...r, co, method };
+  });
+  const brief = p.brief.map(r => {
+    if (String(r.cos || '').trim()) return r;
+    const u = Number(String(r.unit).replace(/\D/g, ''));
+    const cos = u ? coList(topics.filter(t => Number(t.unit) === u)).join(' / ') : '';
+    if (!cos) return r;
+    filled++;
+    return { ...r, cos };
+  });
+  return filled ? { plan: { ...p, weekly, brief }, filled } : { plan: p, filled: 0 };
 }
 
 /** Fill in whatever is missing from a saved plan (older saves, new rows) */

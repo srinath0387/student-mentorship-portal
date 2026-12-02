@@ -147,13 +147,16 @@ d('Alumni portal (real Postgres)', () => {
     expect((await request(app).post('/alumni-auth/login').send({ email: 'ravi.k@gmail.com', password: reset.body.password })).body.error).toContain('switched off');
   });
 
-  it('lets a turned-down alum ask again', async () => {
+  it('sends a request back only with a reason, and the alum can ask again', async () => {
     await request(app).post('/alumni-auth/register').send({ roll_number: '18091A3299', name: 'Unknown Person', email: 'u@gmail.com', password: 'abcdefg12', department: DS });
     const acc = (await request(app).get('/alumni-accounts').set('Authorization', HOD_DS())).body.accounts[0];
     expect(acc).toMatchObject({ roll_number: '18091A3299', matched: false, record_name: null });
+    const noReason = await request(app).post(`/alumni-accounts/${acc.id}/decision`).set('Authorization', HOD_DS()).send({ decision: 'reject' });
+    expect(noReason.status).toBe(400);
+    expect(noReason.body.error).toContain('reason');
     await request(app).post(`/alumni-accounts/${acc.id}/decision`).set('Authorization', HOD_DS()).send({ decision: 'reject', note: 'Roll number not in our records' });
     expect((await request(app).post('/alumni-auth/login').send({ email: 'u@gmail.com', password: 'abcdefg12' })).body.error)
-      .toBe('Your request was not approved: Roll number not in our records. Contact the department if this is a mistake.');
+      .toBe('Your HOD sent your request back: Roll number not in our records. Correct your details and send a new request under "Request access", or contact the department.');
     expect((await request(app).post('/alumni-auth/register').send({ roll_number: '18091A3299', name: 'Unknown Person', email: 'u@gmail.com', password: 'abcdefg12', department: DS })).status).toBe(200);
     expect((await request(app).get('/alumni-accounts').set('Authorization', HOD_DS())).body.accounts.map((a: any) => a.status)).toEqual(['pending']);
   });

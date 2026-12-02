@@ -47,14 +47,14 @@ describe('Lesson plans', () => {
     ]);
     const res = await request(app).put(`/lesson-plans/allotment/${AID}`).set('Authorization', FAC()).send({
       outcomes: [{ code: 'co1', text: 'Design ER models' }, { text: '' }],
-      topics: [{ id: 'tA1b', unit: 1, topic: 'ER model', periods: 2, planned_date: '2026-11-03', covered_on: null }, { unit: 2, topic: '  ', periods: 1 }, { unit: 99, topic: 'Normalisation', periods: 50, method: 'Hacking' }],
+      topics: [{ id: 'tA1b', unit: 1, topic: 'ER model', periods: 2, planned_date: '2026-11-03', covered_on: null }, { unit: 2, topic: '  ', periods: 1 }, { unit: 99, topic: 'Normalisation', periods: 50, method: 'ppt cum  demonstration, Role play, PPT' }],
     });
     expect(res.status).toBe(200);
     expect(res.body.resubmitted).toBe(true);           // editing an approved plan → back to HOD
     expect(res.body.status).toBe('submitted');
     expect(res.body.topics).toHaveLength(2);            // blank topic dropped
     expect(res.body.topics[0].covered_on).toBe('2026-11-01'); // kept from the stored plan
-    expect(res.body.topics[1]).toMatchObject({ unit: 20, periods: 10, method: null });
+    expect(res.body.topics[1]).toMatchObject({ unit: 20, periods: 10, method: 'PPT cum Demonstration cum Role play' });   // several methods; typed ones kept
     const ins = calls.find(c => c.sql.includes('INSERT INTO lesson_plans'))!;
     expect(JSON.parse(ins.params[9])).toEqual([{ code: 'co1', text: 'Design ER models' }]);
 

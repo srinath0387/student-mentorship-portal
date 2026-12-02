@@ -4,22 +4,22 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, Check, Download, Plus, RotateCcw, Save, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, BookOpen, Check, Download, Plus, RotateCcw, Save, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { requestAiDraft } from '../../lib/aiDraft';
 import { applyExecDraft, cellsFromOtherClass, execAiInput, fillNamesFromClass, replaceOtherClassNames, ExecDraft } from './execPlanAi';
 import { api } from '../../lib/api';
 import { BouncingDots } from '../../components/common/BouncingDots';
 import { btnGhost, btnPrimary, card, input } from './lessonPlanShared';
+import { MethodPicker } from './teachingMethods';
 import { useExcelImport } from '../../components/common/ExcelImport';
 import { previewExecImport, readExecPlan } from './execPlanImport';
 import {
   CatalogRow, EXPERT_FIELDS, ExecPlan, INITIAL_ROWS, InitialKey, calendarWeeks, catalogFor, downloadExecPlan, emptyBrief, emptyTeam, emptyWeek,
-  normalizePlan, planChecks, prefillExecPlan, progressOf, totalHours,
+  fillFromLessonPlan, normalizePlan, planChecks, prefillExecPlan, progressOf, totalHours,
 } from './execPlan';
 
 type Sheet = 'initial' | 'brief' | 'weekly' | 'experts' | 'teams' | 'catalog';
 const SHEETS: [Sheet, string][] = [['initial', 'Initial Plan'], ['brief', 'Brief Plan'], ['weekly', 'Weekly Plan'], ['experts', 'Industry Experts'], ['teams', 'Student Teams'], ['catalog', 'Subject Catalog']];
-const METHODS = ['Chalk & Talk', 'PPT', 'Demonstration', 'Hands-on / Lab', 'Flipped Class', 'Case Study', 'Group Discussion', 'Quiz / Activity', 'Video'];
 const th = 'px-2 py-1.5 border border-borderLine text-[10px] font-black uppercase tracking-wide text-textSecondary text-left align-bottom';
 const td = 'p-1 border border-borderLine align-top';
 const cellIn = 'w-full bg-transparent px-1.5 py-1 text-xs text-textPrimary rounded focus:outline-none focus:ring-2 focus:ring-brand-primary/30 disabled:opacity-80';
@@ -188,14 +188,23 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
   // Save also works on a fresh, untouched draft (it has never been stored)
   const save = async () => { if (await saveNow(neverSaved)) setMsg(null); };
   const saveAndGo = async (next: Sheet) => { await saveNow(neverSaved); setSheet(next); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-  // Download always uses what is on screen; a failed save never blocks it
+  /** Empty CO / method cells that the lesson plan can fill */
+  const lpFill = fillFromLessonPlan(plan, lp.plan?.topics);
+  const fillFromLp = () => {
+    if (lpFill.filled) set(lpFill.plan);
+    setMsg({ ok: true, text: lpFill.filled ? `Filled ${lpFill.filled} empty CO and teaching-method cells from your lesson plan. Change any you like.` : 'The CO and method cells are already filled.' });
+  };
+  // Download always uses what is on screen (plus CO / method from the lesson plan where empty); a failed save never blocks it
   const download = async () => {
     setBusy('download');
     try {
+      const out = lpFill.filled ? lpFill.plan : plan;
+      if (lpFill.filled && canEdit) set(out);
       const saved = canEdit && (dirtyRef.current || neverSaved) ? await saveNow(neverSaved) : true;
-      await downloadExecPlan(plan, catalog, lp.allotment);
-      setMsg(saved ? { ok: true, text: 'Downloaded: all six sheets with everything on screen.' }
-        : { ok: false, text: 'Downloaded with everything on screen, but saving to the portal failed. Your entries are kept on this device; press Save to try again.' });
+      await downloadExecPlan(out, catalog, lp.allotment);
+      const extra = lpFill.filled ? ` ${lpFill.filled} empty CO and teaching-method cells were filled from the lesson plan.` : '';
+      setMsg(saved ? { ok: true, text: `Downloaded: all six sheets with everything on screen.${extra}` }
+        : { ok: false, text: `Downloaded with everything on screen, but saving to the portal failed.${extra} Your entries are kept on this device; press Save to try again.` });
     } catch (e: any) { setMsg({ ok: false, text: e.message || 'Could not build the Excel file' }); } finally { setBusy(null); }
   };
   const idx = SHEETS.findIndex(([k]) => k === sheet);
@@ -279,6 +288,7 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
             {busy === 'ai' ? <BouncingDots size="xs" /> : <Sparkles className="w-3.5 h-3.5 inline mr-1" />}{busy === 'ai' ? 'Drafting… (about a minute)' : 'Draft with AI'}</button>
         )}
         {canEdit && xl.button}
+        {canEdit && lpFill.filled > 0 && <button className={btnGhost} disabled={!!busy} onClick={fillFromLp} title="Fills only the empty CO and method cells, from the lesson plan topics of each week"><BookOpen className="w-3.5 h-3.5 inline mr-1" />CO &amp; method from lesson plan</button>}
         {canEdit && students.length > 0 && <button className={btnGhost} disabled={!!busy} onClick={fillNames}><Users className="w-3.5 h-3.5 inline mr-1" />Fill names from class list</button>}
         {canEdit && <button className={btnGhost} disabled={!!busy} onClick={() => setConfirmReset(true)}><RotateCcw className="w-3.5 h-3.5 inline mr-1" />Refill from syllabus</button>}
         {canEdit && <button className={btnGhost} disabled={saveState.s === 'saving' || (!dirty && !neverSaved && saveState.s !== 'error')} onClick={save}>{saveState.s === 'saving' ? <BouncingDots size="xs" /> : <Save className="w-3.5 h-3.5 inline mr-1" />}Save</button>}
@@ -411,7 +421,7 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
                     <td className={`${td} w-12 text-center font-black text-textPrimary pt-2`}>{r.week || i + 1}</td>
                     <td className={`${td} w-64`}><Area ariaLabel={`Week ${i + 1} topic`} disabled={ro} rows={2} value={r.topic} onChange={v => setRow('weekly', i, { topic: v })} /></td>
                     <td className={`${td} w-28`}><input aria-label="CO" disabled={ro} className={cellIn} value={r.co} onChange={e => setRow('weekly', i, { co: e.target.value })} /></td>
-                    <td className={`${td} w-32`}><input aria-label="Method" list="cep-methods" disabled={ro} className={cellIn} value={r.method} onChange={e => setRow('weekly', i, { method: e.target.value })} /></td>
+                    <td className={`${td} w-40 min-w-[10rem]`}><MethodPicker label={`Classroom method, week ${r.week}`} disabled={ro} value={r.method} onChange={v => setRow('weekly', i, { method: v })} /></td>
                     {(['classroom', 'online'] as const).map(k => (
                       <td key={k} className={`${td} w-16`}><input aria-label={k} type="number" min={0} disabled={ro} className={cellIn} value={r[k]} onChange={e => setRow('weekly', i, { [k]: e.target.value })} /></td>
                     ))}
@@ -425,7 +435,6 @@ export function ExecutionPlanTab({ allotmentId, lp }: { allotmentId: string; lp:
                 ))}
               </tbody>
             </table>
-            <datalist id="cep-methods">{METHODS.map(m => <option key={m} value={m} />)}</datalist>
           </div>
           {canEdit && (
             <div className="flex gap-3">

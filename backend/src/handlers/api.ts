@@ -10157,7 +10157,7 @@ app.post('/alumni-auth/login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Email or password is incorrect.' });
     }
     if (acc.status === 'pending') return res.status(403).json({ error: 'Your request is waiting for HOD approval. You can sign in once it is approved.' });
-    if (acc.status === 'rejected') return res.status(403).json({ error: `Your request was not approved${acc.note ? `: ${acc.note}` : ''}. Contact the department if this is a mistake.` });
+    if (acc.status === 'rejected') return res.status(403).json({ error: `Your HOD sent your request back${acc.note ? `: ${acc.note}` : ''}. Correct your details and send a new request under "Request access", or contact the department.` });
     if (acc.status !== 'approved') return res.status(403).json({ error: 'This account has been switched off by the department.' });
     const token = signSessionToken({ role: 'alumni', email: acc.email, reg: acc.roll_number });
     if (!token) return res.status(500).json({ error: 'Sign-in is temporarily unavailable. Please contact the department.' });
@@ -10296,10 +10296,12 @@ app.post('/alumni-accounts/:id/decision', requireRole('admin', 'hod'), async (re
     const decision = String(req.body?.decision || '');
     const note = String(req.body?.note || '').trim().slice(0, 300) || null;
     const by = req.auth!.email;
+    // "Send back": the alum sees the reason at sign-in and can correct their details and ask again
     if (decision === 'reject') {
-      if (acc.status !== 'pending') return res.status(409).json({ error: 'Only a waiting request can be turned down.' });
+      if (acc.status !== 'pending') return res.status(409).json({ error: 'Only a waiting request can be sent back.' });
+      if (!note) return res.status(400).json({ error: 'Give a reason, so the alum knows what to correct.' });
       await db.query(`UPDATE alumni_accounts SET status = 'rejected', note = $2, decided_by = $3, decided_at = NOW() WHERE id = $1`, [acc.id, note, by]);
-      return res.json({ success: true, message: `${acc.name}'s request was turned down.` });
+      return res.json({ success: true, message: `${acc.name}'s request was sent back with your reason. They see it when they try to sign in and can send a corrected request.` });
     }
     if (decision === 'disable' || decision === 'enable') {
       if (decision === 'disable' ? acc.status !== 'approved' : acc.status !== 'disabled') return res.status(409).json({ error: 'Nothing to change.' });
@@ -11904,6 +11906,18 @@ app.post('/academic-files/view-urls', requireRole(...QUALITY_STAFF), async (req:
 
 // ── Lesson plans ────────────────────────────────────────────────────────────
 const LP_METHODS = ['Chalk & Talk', 'PPT', 'Demonstration', 'Hands-on / Lab', 'Flipped Class', 'Case Study', 'Group Discussion', 'Quiz / Activity', 'Video', 'Other'];
+/** One or more methods joined with " cum " ("PPT cum Demonstration"); known names keep their usual spelling */
+function lpMethod(v: any): string | null {
+  const out: string[] = [];
+  const k = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  for (const raw of String(v ?? '').split(/\s+cum\s+|\s*[,;+]\s*/i)) {
+    const s = raw.replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!s) continue;
+    const m = LP_METHODS.find(x => k(x) === k(s)) || s;
+    if (!out.some(o => k(o) === k(m))) out.push(m);
+  }
+  return out.length ? out.slice(0, 5).join(' cum ').slice(0, 160) : null;
+}
 
 function lpSummary(topics: any[], today = todayIST()) {
   const total = topics.length;
@@ -12010,7 +12024,7 @@ function cleanTopics(raw: any, existing: any[]): any[] {
       planned_date: isYmd(t?.planned_date) ? String(t.planned_date) : null,
       periods: Math.max(1, Math.min(10, parseInt(t?.periods, 10) || 1)),
       co: clip(t?.co, 20),
-      method: LP_METHODS.includes(t?.method) ? t.method : null,
+      method: lpMethod(t?.method),
       // coverage is recorded through /coverage — never overwritten by a plan edit
       covered_on: old.covered_on || null,
       coverage_remarks: old.coverage_remarks || null,
