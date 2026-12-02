@@ -61,6 +61,7 @@ const AlumniPage = lazy(() => import('./features/alumni/AlumniPage'));
 const AlumniSelfUpdatePage = lazy(() => import('./features/alumni/AlumniSelfUpdatePage'));
 const AlumniLoginPage = lazy(() => import('./features/alumni/AlumniLoginPage'));
 const AlumniHomePage = lazy(() => import('./features/alumni/AlumniHomePage'));
+const AlumniSessionsPage = lazy(() => import('./features/alumni/AlumniSessionsPage'));
 const ObePage = lazy(() => import('./features/obe/ObePage'));
 const AccreditationPage = lazy(() => import('./features/accreditation/AccreditationPage'));
 const AppraisalPage = lazy(() => import('./features/appraisal/AppraisalPage'));
@@ -437,6 +438,7 @@ export const App: React.FC = () => {
                 <Route path="/meetings" element={<MeetingsPage />} />
                 <Route path="/faculty-profile/comprehensive" element={<ComprehensiveProfilePage />} />
                 <Route path="/events" element={<EventsPage />} />
+                <Route path="/alumni-sessions" element={<AlumniSessionsPage />} />
               </Route>
               <Route element={<ProtectedRoute allowedRoles={['hod', 'admin', 'principal', 'director']} />}>
                 <Route path="/mail" element={<MailPage />} />

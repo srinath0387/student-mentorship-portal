@@ -1262,6 +1262,14 @@ export const api = {
     const q = new URLSearchParams(); Object.entries(params).forEach(([k, v]) => { if (v && v !== 'All') q.set(k, v); });
     return fetchWithAuth(`/alumni-dashboard?${q.toString()}`);
   },
+  // alumni session requests: staff invite, the alum replies
+  getSessionAlumni: async () => fetchWithAuth('/alumni-sessions/alumni'),
+  getAlumniSessions: async () => fetchWithAuth('/alumni-sessions'),
+  requestAlumniSession: async (body: any) => fetchWithAuth('/alumni-sessions', { method: 'POST', body: JSON.stringify(body) }),
+  cancelAlumniSession: async (id: number, note?: string) => fetchWithAuth(`/alumni-sessions/${id}/cancel`, { method: 'POST', body: JSON.stringify({ note }) }),
+  getMyAlumniSessions: async () => fetchWithAuth('/alumni-me/sessions'),
+  replyAlumniSession: async (id: number, body: { answer: 'accept' | 'decline'; note?: string; alt_date?: string }) =>
+    fetchWithAuth(`/alumni-me/sessions/${id}/reply`, { method: 'POST', body: JSON.stringify(body) }),
 
   // ── CO-PO attainment ──
   getObeCourses: async () => fetchWithAuth('/obe/courses'),

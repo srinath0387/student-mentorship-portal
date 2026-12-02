@@ -5,7 +5,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Briefcase, HandHeart, KeyRound, MessageSquareText, Plus, Save, Trash2 } from 'lucide-react';
+import { Briefcase, CalendarClock, HandHeart, KeyRound, MessageSquareText, Plus, Save, Trash2 } from 'lucide-react';
+import { AlumniSessionsTab, useAlumniSessions } from './AlumniSessionsTab';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { BouncingDots } from '../../components/common/BouncingDots';
@@ -14,9 +15,9 @@ const card = 'bg-surface border border-borderLine rounded-2xl shadow-sm';
 const input = 'w-full px-3 py-2 text-xs rounded-xl border border-borderLine bg-background text-textPrimary focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40';
 const lbl = 'text-[11px] font-bold text-textSecondary';
 const btnPrimary = 'px-4 py-2 rounded-xl text-xs font-bold bg-brand-primary text-white hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1.5';
-type Tab = 'career' | 'help' | 'feedback' | 'account';
+type Tab = 'career' | 'help' | 'sessions' | 'feedback' | 'account';
 const TABS: [Tab, string, React.FC<{ className?: string }>][] = [
-  ['career', 'My career', Briefcase], ['help', 'How I can help', HandHeart], ['feedback', 'Feedback', MessageSquareText], ['account', 'Account', KeyRound],
+  ['career', 'My career', Briefcase], ['help', 'How I can help', HandHeart], ['sessions', 'Session requests', CalendarClock], ['feedback', 'Feedback', MessageSquareText], ['account', 'Account', KeyRound],
 ];
 const fmt = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
@@ -32,6 +33,8 @@ export const AlumniHomePage: React.FC = () => {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const qc = useQueryClient();
+  const sessions = useAlumniSessions();
+  const waiting: number = sessions.data?.waiting || 0;
   useEffect(() => { if (q.data?.record && !rec) setRec(q.data.record); }, [q.data, rec]);
 
   if (q.isLoading || (!rec && !q.error)) return <div className="p-10 text-center"><BouncingDots size="md" className="text-textMuted" /></div>;
@@ -60,20 +63,28 @@ export const AlumniHomePage: React.FC = () => {
         <div className="rounded-xl px-4 py-2.5 text-xs bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-800">
           <b>Please check your details for {q.data.feedback.academic_year}.</b> The department reports where its graduates are each year (NBA and NAAC).</div>
       )}
+      {waiting > 0 && tab !== 'sessions' && (
+        <div role="status" className="rounded-xl px-4 py-2.5 text-xs bg-sky-50 text-sky-900 border border-sky-200 dark:bg-sky-950/30 dark:text-sky-200 dark:border-sky-800 flex flex-wrap items-center gap-3">
+          <CalendarClock className="w-4 h-4 shrink-0" aria-hidden />
+          <span className="flex-1 min-w-[200px]"><b>{waiting === 1 ? 'A faculty member has invited you for a session.' : `Faculty have invited you for ${waiting} sessions.`}</b> Please reply so they can plan.</span>
+          <button type="button" className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-brand-primary text-white" onClick={() => { setParams({ tab: 'sessions' }); setMsg(null); }}>See {waiting === 1 ? 'the request' : 'requests'}</button>
+        </div>
+      )}
       <div className="flex flex-wrap gap-1.5" role="tablist">
         {TABS.map(([k, l, Icon]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setParams({ tab: k }); setMsg(null); }}
             className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1.5 ${tab === k ? 'bg-brand-primary text-white border-brand-primary' : 'border-borderLine text-textSecondary hover:bg-surface-2'}`}>
-            <Icon className="w-3.5 h-3.5" />{l}</button>
+            <Icon className="w-3.5 h-3.5" />{l}{k === 'sessions' && waiting > 0 && <span className={`px-1.5 rounded-full text-[10px] ${tab === k ? 'bg-white/25' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'}`} aria-label={`${waiting} waiting`}>{waiting}</span>}</button>
         ))}
       </div>
-      {msg && tab !== 'feedback' && tab !== 'account' && <Note {...msg} />}
+      {msg && (tab === 'career' || tab === 'help') && <Note {...msg} />}
 
       {tab === 'career' && <CareerTab rec={rec} set={set} statuses={opts.statuses} />}
       {tab === 'help' && <HelpTab rec={rec} set={set} opts={opts} />}
       {(tab === 'career' || tab === 'help') && (
         <div className="flex justify-end"><button type="button" className={btnPrimary} disabled={saving} onClick={save}>{saving ? <BouncingDots size="xs" /> : <Save className="w-3.5 h-3.5" />}Save</button></div>
       )}
+      {tab === 'sessions' && <AlumniSessionsTab />}
       {tab === 'feedback' && <FeedbackTab />}
       {tab === 'account' && <AccountTab email={q.data.email} rec={rec} />}
     </div>

@@ -50,6 +50,8 @@ import {
   HandHeart,
   MessageSquareText,
   KeyRound,
+  CalendarClock,
+  Handshake,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
@@ -139,6 +141,7 @@ const facultyNav: NavGroup[] = [
       { label: 'My Lesson Plans', path: '/lesson-plans', icon: BookOpenCheck },
       { label: 'My Comprehensive Profile', path: '/faculty-profile/comprehensive', icon: UserCheck },
       { label: 'Events & Activities', path: '/events', icon: Presentation },
+      { label: 'Alumni Sessions', path: '/alumni-sessions', icon: Handshake },
       { label: 'Meetings & Action Items', path: '/meetings', icon: NotebookPen },
     ],
   },
@@ -182,6 +185,7 @@ const adminNav: NavGroup[] = [
       { label: 'NAAC / NBA Data Pack', path: '/accreditation', icon: FileCheck },
       { label: 'CO–PO Attainment', path: '/obe', icon: CheckSquare },
       { label: 'Alumni', path: '/alumni', icon: Users },
+      { label: 'Alumni Sessions', path: '/alumni-sessions', icon: Handshake },
       { label: 'Exams & Invigilation', path: '/exams', icon: ClipboardList },
       { label: 'Student Feedback', path: '/feedback', icon: Star },
     ],
@@ -288,6 +292,7 @@ const hodNav: NavGroup[] = [
       { label: 'NAAC / NBA Data Pack', path: '/accreditation', icon: FileCheck },
       { label: 'CO–PO Attainment', path: '/obe', icon: CheckSquare },
       { label: 'Alumni', path: '/alumni', icon: Users },
+      { label: 'Alumni Sessions', path: '/alumni-sessions', icon: Handshake },
       { label: 'Exams & Invigilation', path: '/exams', icon: ClipboardList },
       { label: 'Student Feedback', path: '/feedback', icon: Star },
       { label: 'Placement Drives', path: '/placement/drives', icon: Award },
@@ -372,6 +377,7 @@ const coordinatorNav: NavGroup[] = [
       { label: 'My Lesson Plans', path: '/lesson-plans', icon: BookOpenCheck },
       { label: 'My Comprehensive Profile', path: '/faculty-profile/comprehensive', icon: UserCheck },
       { label: 'Events & Activities', path: '/events', icon: Presentation },
+      { label: 'Alumni Sessions', path: '/alumni-sessions', icon: Handshake },
       { label: 'Subject Allocation', path: '/coordinator/dashboard?tab=subjects', icon: FileText },
       { label: 'Class Incharges', path: '/coordinator/dashboard?tab=incharge', icon: Award },
       { label: 'Year Promotion', path: '/coordinator/dashboard?tab=promotion', icon: CheckCircle2 },
@@ -404,6 +410,7 @@ const alumniNav: NavGroup[] = [
     items: [
       { label: 'My Career', path: '/alumni/home?tab=career', icon: Briefcase },
       { label: 'How I Can Help', path: '/alumni/home?tab=help', icon: HandHeart },
+      { label: 'Session Requests', path: '/alumni/home?tab=sessions', icon: CalendarClock },
       { label: 'Programme Feedback', path: '/alumni/home?tab=feedback', icon: MessageSquareText },
       { label: 'Account', path: '/alumni/home?tab=account', icon: KeyRound },
     ],
@@ -451,6 +458,7 @@ const oversightNav: NavGroup[] = [
       { label: 'NAAC / NBA Data Pack', path: '/accreditation', icon: FileCheck },
       { label: 'CO–PO Attainment', path: '/obe', icon: CheckSquare },
       { label: 'Alumni', path: '/alumni', icon: Users },
+      { label: 'Alumni Sessions', path: '/alumni-sessions', icon: Handshake },
       { label: 'Exams & Invigilation', path: '/exams', icon: ClipboardList },
       { label: 'Student Feedback', path: '/feedback', icon: Star },
       { label: 'Faculty Appraisal', path: '/appraisal', icon: ClipboardCheck },

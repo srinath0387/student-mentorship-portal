@@ -36,7 +36,7 @@ import {
 } from '../lib/validation';
 import { extractAuth, requireAuth, requireRole, requireOwnerOrRole } from '../lib/authMiddleware';
 import { signSessionToken } from '../lib/sessionToken';
-import { ALUMNI_PORTAL_DDL, ALUMNI_OWN_FIELDS, HELP_OPTIONS, HELP_MODES, HELP_FREQUENCIES, FEEDBACK_RATINGS, FEEDBACK_TEXTS, cleanCareer, cleanHelp, cleanFeedback, cleanSignup, helpOffered, summariseFeedback, tempPassword } from '../lib/alumniPortal';
+import { ALUMNI_PORTAL_DDL, ALUMNI_OWN_FIELDS, HELP_OPTIONS, HELP_MODES, HELP_FREQUENCIES, FEEDBACK_RATINGS, FEEDBACK_TEXTS, cleanCareer, cleanHelp, cleanFeedback, cleanSignup, helpOffered, summariseFeedback, tempPassword, SESSION_DDL, SESSION_KINDS, SESSION_MODES, cleanSessionRequest, cleanSessionReply, sessionKindLabel } from '../lib/alumniPortal';
 import { compareAndUpgradePassword, hashPassword, BCRYPT_ROUNDS } from '../services/passwordService';
 import bcrypt from 'bcryptjs';
 
@@ -10090,7 +10090,7 @@ function ensureAlumniPortal(): Promise<void> {
   if (!alumniPortalReady) {
     alumniPortalReady = (async () => {
       await ensureAlumniTable();
-      for (const sql of ALUMNI_PORTAL_DDL) await db.query(sql);
+      for (const sql of [...ALUMNI_PORTAL_DDL, ...SESSION_DDL]) await db.query(sql);
     })().catch(err => { alumniPortalReady = null; throw err; });
   }
   return alumniPortalReady;
@@ -10398,6 +10398,185 @@ app.get('/alumni-dashboard', requireRole(...ALUMNI_STAFF), async (req: Request, 
       pool, help_options: HELP_OPTIONS,
       feedback: { academic_year: ay, years, ...summariseFeedback(fb) },
       batch_list: Array.from(new Set(rows.map((x: any) => x.batch).filter(Boolean))).sort().reverse(),
+    });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// ============================================================================
+// Alumni session requests — faculty invite an alum (guest lecture, mentoring, mock interviews…); the alum
+// sees it in the alumni portal and accepts, or says they are not available with a reason (and another
+// date if they can). The alum's email and phone reach the faculty only after they accept.
+// ============================================================================
+const SESSION_REQUESTERS = ['faculty', 'hod', 'admin', 'coordinator', 'principal', 'director', 'management', 'program_chair'];
+const SESSION_OVERSEERS = ['hod', 'admin', 'principal', 'director', 'management', 'program_chair'];
+/** Departments whose alumni the caller can invite (null = all) */
+async function sessionScope(req: Request): Promise<string[] | null> {
+  const a = req.auth!;
+  if (a.role === 'program_chair') return alumniScope(req);
+  if (['admin', 'principal', 'director', 'management'].includes(a.role) && (!a.department || ['*', 'All', 'CSE_ALLIED'].includes(a.department))) return null;
+  const d = await qualityDept(req);
+  return d ? [d] : [];
+}
+/** A Postgres DATE as yyyy-mm-dd (pg gives local midnight, so read the local date, not the UTC one) */
+const dateOnly = (v: any) => v instanceof Date
+  ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}` : String(v || '').slice(0, 10);
+const deptMatch = (col: string, n: number) => `LOWER(REGEXP_REPLACE(COALESCE(${col}, ''), '[^a-zA-Z0-9]', '', 'g')) = ANY($${n}::text[])`;
+const whereOf = (x: any) => (x.status === 'Higher Studies' ? [x.course, x.institute] : [x.role_title, x.organization]).filter(Boolean).join(', ');
+
+// GET /alumni-sessions/alumni — approved alumni the caller can invite, with what they offered (no contact details)
+app.get('/alumni-sessions/alumni', requireRole(...SESSION_REQUESTERS), async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    const scope = await sessionScope(req);
+    const params: any[] = []; let where = `acc.status = 'approved'`;
+    if (scope) { params.push(scope.map(normDept)); where += ` AND ${deptMatch('a.department', params.length)}`; }
+    const rows = (await db.query(
+      `SELECT a.id, a.name, a.department, a.batch, a.status, a.organization, a.role_title, a.institute, a.course, a.location, a.country, a.help, a.career
+         FROM alumni a JOIN alumni_accounts acc ON acc.alumni_id = a.id
+        WHERE ${where} ORDER BY a.batch DESC NULLS LAST, a.name LIMIT 1000`, params)).rows;
+    res.json({
+      kinds: SESSION_KINDS, modes: SESSION_MODES, help_options: HELP_OPTIONS,
+      alumni: rows.map((x: any) => {
+        const help = cleanHelp(x.help);
+        return {
+          id: x.id, name: x.name, department: x.department, batch: x.batch, status: x.status, where: whereOf(x),
+          location: [x.location, x.country].filter(Boolean).join(', '),
+          offers: helpOffered(help).map(k => ({ key: k, mode: help[k].mode })), topics: help.topics, skills: cleanCareer(x.career).skills,
+        };
+      }),
+    });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /alumni-sessions — my requests (faculty); HOD / admin also see the department's
+app.get('/alumni-sessions', requireRole(...SESSION_REQUESTERS), async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    const me = String(req.auth!.email || '').toLowerCase();
+    const params: any[] = [me]; let where = 'LOWER(r.requested_by) = $1';
+    if (SESSION_OVERSEERS.includes(req.auth!.role)) {
+      const scope = await sessionScope(req);
+      if (!scope) where = 'TRUE';
+      else { params.push(scope.map(normDept)); where = `(LOWER(r.requested_by) = $1 OR ${deptMatch('r.department', 2)})`; }
+    }
+    const rows = (await db.query(
+      `SELECT r.*, a.name AS alum_name, a.batch AS alum_batch, a.status AS alum_status, a.organization, a.role_title, a.institute, a.course,
+              acc.email AS alum_email, COALESCE(NULLIF(a.phone, ''), acc.phone) AS alum_phone
+         FROM alumni_session_requests r JOIN alumni a ON a.id = r.alumni_id
+         LEFT JOIN alumni_accounts acc ON acc.alumni_id = a.id AND acc.status = 'approved'
+        WHERE ${where} ORDER BY (r.status = 'pending') DESC, r.session_date DESC, r.id DESC LIMIT 500`, params)).rows;
+    res.json({
+      kinds: SESSION_KINDS,
+      requests: rows.map((r: any) => ({
+        id: r.id, alumni_id: r.alumni_id, alum_name: r.alum_name, alum_batch: r.alum_batch,
+        alum_where: whereOf({ status: r.alum_status, course: r.course, institute: r.institute, role_title: r.role_title, organization: r.organization }),
+        kind: r.kind, kind_label: sessionKindLabel(r.kind), topic: r.topic, audience: r.audience, mode: r.mode,
+        session_date: dateOnly(r.session_date), session_time: r.session_time, duration_mins: r.duration_mins, message: r.message,
+        status: r.status, reply_note: r.reply_note, alt_date: r.alt_date ? dateOnly(r.alt_date) : null, responded_at: r.responded_at,
+        cancel_note: r.cancel_note, requested_by: r.requested_by, requester_name: r.requester_name, created_at: r.created_at,
+        mine: String(r.requested_by).toLowerCase() === me,
+        // contact details only once the alum has said yes
+        contact: r.status === 'accepted' ? { email: r.alum_email || null, phone: r.alum_phone || null } : null,
+      })),
+    });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /alumni-sessions — { alumni_id, kind, topic, session_date, session_time?, duration_mins?, mode?, audience?, message? }
+app.post('/alumni-sessions', requireRole(...SESSION_REQUESTERS), async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    const me = String(req.auth!.email || '').toLowerCase();
+    if (!checkRateLimit(`alumni_session_${me}`, 20, 24 * 3600000).allowed) return res.status(429).json({ error: 'You have sent 20 requests today. Try again tomorrow.' });
+    const c = cleanSessionRequest(req.body, todayIST());
+    if (c.error) return res.status(400).json({ error: c.error });
+    const v = c.value;
+    const scope = await sessionScope(req);
+    const alum = (await db.query(
+      `SELECT a.id, a.name, a.department FROM alumni a JOIN alumni_accounts acc ON acc.alumni_id = a.id AND acc.status = 'approved' WHERE a.id = $1`,
+      [parseInt(req.body?.alumni_id, 10) || 0])).rows[0];
+    if (!alum || (scope && !scope.map(normDept).includes(normDept(alum.department)))) {
+      return res.status(404).json({ error: 'This alum is not on the alumni portal, or is not from your department.' });
+    }
+    const dup = await db.query(
+      `SELECT 1 FROM alumni_session_requests WHERE alumni_id = $1 AND LOWER(requested_by) = $2 AND session_date = $3 AND status IN ('pending', 'accepted')`,
+      [alum.id, me, v.session_date]);
+    if (dup.rows.length) return res.status(409).json({ error: `You have already invited ${alum.name} for that date.` });
+    const name = req.auth!.name || await staffName(me);
+    const r = await db.query(
+      `INSERT INTO alumni_session_requests (alumni_id, department, requested_by, requester_name, kind, topic, audience, mode, session_date, session_time, duration_mins, message)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+      [alum.id, alum.department, me, name, v.kind, v.topic, v.audience, v.mode, v.session_date, v.session_time, v.duration_mins, v.message]);
+    res.json({ success: true, id: r.rows[0].id, message: `Request sent to ${alum.name}. They see it when they sign in to the alumni portal, and their reply shows here.` });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /alumni-sessions/:id/cancel — { note? } (the faculty who asked, or HOD / admin of the department)
+app.post('/alumni-sessions/:id/cancel', requireRole(...SESSION_REQUESTERS), async (req: Request, res: Response) => {
+  try {
+    await ensureAlumniPortal();
+    const r = (await db.query('SELECT * FROM alumni_session_requests WHERE id = $1', [parseInt(req.params.id, 10) || 0])).rows[0];
+    if (!r) return res.status(404).json({ error: 'Request not found' });
+    const mine = String(r.requested_by).toLowerCase() === String(req.auth!.email || '').toLowerCase();
+    const scope = SESSION_OVERSEERS.includes(req.auth!.role) ? await sessionScope(req) : [];
+    if (!mine && !(scope === null || scope.map(normDept).includes(normDept(r.department)))) return res.status(403).json({ error: 'Only the faculty who sent this request can cancel it.' });
+    if (!['pending', 'accepted'].includes(r.status)) return res.status(409).json({ error: 'This request is already closed.' });
+    await db.query(`UPDATE alumni_session_requests SET status = 'cancelled', cancel_note = $2, updated_at = NOW() WHERE id = $1`, [r.id, clip(req.body?.note, 300)]);
+    res.json({ success: true, message: 'Request cancelled. The alum sees that it is no longer needed.' });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /alumni-me/sessions — the sessions I have been invited to
+app.get('/alumni-me/sessions', requireRole('alumni'), async (req: Request, res: Response) => {
+  try {
+    const me = await myAlumni(req);
+    if (!me) return res.status(404).json({ error: 'Your alumni record was not found. Contact the department.' });
+    const rows = (await db.query(
+      `SELECT r.*, f.department AS requester_department FROM alumni_session_requests r
+         LEFT JOIN LATERAL (SELECT department FROM faculty WHERE LOWER(email) = LOWER(r.requested_by) LIMIT 1) f ON TRUE
+        WHERE r.alumni_id = $1 ORDER BY (r.status = 'pending') DESC, r.session_date DESC, r.id DESC LIMIT 200`, [me.rec.id])).rows;
+    const today = todayIST();
+    res.json({
+      today,
+      waiting: rows.filter((r: any) => r.status === 'pending' && dateOnly(r.session_date) >= today).length,
+      requests: rows.map((r: any) => ({
+        id: r.id, kind: r.kind, kind_label: sessionKindLabel(r.kind), topic: r.topic, audience: r.audience, mode: r.mode,
+        session_date: dateOnly(r.session_date), session_time: r.session_time, duration_mins: r.duration_mins, message: r.message,
+        status: r.status, reply_note: r.reply_note, alt_date: r.alt_date ? dateOnly(r.alt_date) : null, responded_at: r.responded_at, cancel_note: r.cancel_note,
+        from: { name: r.requester_name || r.requested_by, email: r.requested_by, department: r.requester_department || r.department },
+        created_at: r.created_at,
+      })),
+    });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /alumni-me/sessions/:id/reply — { answer: accept | decline, note?, alt_date? } (decline needs a reason)
+app.post('/alumni-me/sessions/:id/reply', requireRole('alumni'), async (req: Request, res: Response) => {
+  try {
+    const me = await myAlumni(req);
+    if (!me) return res.status(404).json({ error: 'Your alumni record was not found. Contact the department.' });
+    const r = (await db.query('SELECT * FROM alumni_session_requests WHERE id = $1 AND alumni_id = $2', [parseInt(req.params.id, 10) || 0, me.rec.id])).rows[0];
+    if (!r) return res.status(404).json({ error: 'Request not found' });
+    const today = todayIST();
+    const c = cleanSessionReply(req.body, today);
+    if (c.error) return res.status(400).json({ error: c.error });
+    const { answer, note, alt_date } = c.value!;
+    if (r.status === 'cancelled') return res.status(409).json({ error: 'The department cancelled this request, so no reply is needed.' });
+    if (dateOnly(r.session_date) < today) return res.status(409).json({ error: 'This session date has passed.' });
+    // a pending request can be answered either way; after accepting, the alum can still say they can't make it
+    if (answer === 'accept' ? r.status !== 'pending' : !['pending', 'accepted'].includes(r.status)) return res.status(409).json({ error: 'You have already replied to this request.' });
+    await db.query(
+      `UPDATE alumni_session_requests SET status = $2, reply_note = $3, alt_date = $4, responded_at = NOW(), updated_at = NOW() WHERE id = $1`,
+      [r.id, answer === 'accept' ? 'accepted' : 'declined', note, alt_date]);
+    const when = new Date(`${dateOnly(r.session_date)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    void notifyUsers([staffKey(r.requested_by)], answer === 'accept'
+      ? { title: `${me.rec.name} accepted your session`, body: `${sessionKindLabel(r.kind)}: ${r.topic} on ${when}.${note ? ` "${note}"` : ''} Their contact details are on the Alumni Sessions page.`, url: '/#/alumni-sessions', tag: `alumni-session-${r.id}` }
+      : { title: `${me.rec.name} is not available`, body: `${sessionKindLabel(r.kind)}: ${r.topic} on ${when}. Reason: ${note}${alt_date ? ` They suggested ${alt_date}.` : ''}`, url: '/#/alumni-sessions', tag: `alumni-session-${r.id}` });
+    res.json({
+      success: true, status: answer === 'accept' ? 'accepted' : 'declined',
+      message: answer === 'accept'
+        ? `Thank you! ${r.requester_name || 'The faculty member'} now has your email and phone number to plan the session with you.`
+        : `Thank you for letting ${r.requester_name || 'the faculty member'} know. They see your reason${alt_date ? ' and the date you suggested' : ''}.`,
     });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });

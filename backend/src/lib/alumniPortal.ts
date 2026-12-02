@@ -162,3 +162,79 @@ export function tempPassword(rand: (n: number) => number): string {
   for (let i = 0; i < 3; i++) s += D[rand(D.length)];
   return s;
 }
+
+// ─────────────────────────────── Session requests ───────────────────────────────
+// Faculty invite an alum for a session; the alum accepts, or says they are not available (with a reason,
+// and another date if they can). Contact details are shared with the faculty only after the alum accepts.
+export const SESSION_DDL = [
+  `CREATE TABLE IF NOT EXISTS alumni_session_requests (
+     id SERIAL PRIMARY KEY,
+     alumni_id INT NOT NULL,
+     department TEXT,
+     requested_by TEXT NOT NULL,
+     requester_name TEXT,
+     kind TEXT NOT NULL,
+     topic TEXT NOT NULL,
+     audience TEXT,
+     mode TEXT,
+     session_date DATE NOT NULL,
+     session_time TEXT,
+     duration_mins INT,
+     message TEXT,
+     status TEXT NOT NULL DEFAULT 'pending',
+     reply_note TEXT,
+     alt_date DATE,
+     responded_at TIMESTAMPTZ,
+     cancel_note TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_alumni_sessions_alum ON alumni_session_requests (alumni_id, status)`,
+  `CREATE INDEX IF NOT EXISTS ix_alumni_sessions_by ON alumni_session_requests (LOWER(requested_by))`,
+];
+/** What a session can be (the help options that are a session on a date) */
+export const SESSION_KINDS = [
+  { key: 'lecture', label: 'Guest lecture' },
+  { key: 'mentoring', label: 'Mentoring session' },
+  { key: 'mock_interviews', label: 'Mock interviews / resume review' },
+  { key: 'industry_visit', label: 'Industry visit' },
+  { key: 'judging', label: 'Judging a hackathon or project expo' },
+];
+export const SESSION_MODES = ['Online', 'On campus'];
+export const sessionKindLabel = (k: string) => SESSION_KINDS.find(x => x.key === k)?.label || k;
+
+const ymd = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(String(v))) ? String(v) : '';
+
+export function cleanSessionRequest(b: any, today: string): { value?: any; error?: string } {
+  const x = b && typeof b === 'object' ? b : {};
+  const kind = SESSION_KINDS.some(k => k.key === x.kind) ? x.kind : '';
+  if (!kind) return { error: 'Choose what kind of session this is.' };
+  const topic = txt(x.topic, 200);
+  if (topic.length < 3) return { error: 'Enter the topic of the session.' };
+  const date = ymd(x.session_date);
+  if (!date) return { error: 'Choose the date of the session.' };
+  if (date < today) return { error: 'The session date has already passed.' };
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x.session_time || '')) ? String(x.session_time) : null;
+  const dur = Math.round(Number(x.duration_mins));
+  return {
+    value: {
+      kind, topic, session_date: date, session_time: time,
+      duration_mins: Number.isFinite(dur) && dur >= 15 && dur <= 480 ? dur : null,
+      mode: SESSION_MODES.includes(x.mode) ? x.mode : null,
+      audience: txt(x.audience, 200) || null,
+      message: txt(x.message, 1000) || null,
+    },
+  };
+}
+
+/** The alum's reply: accept, or "not available" with a reason (and another date if they can) */
+export function cleanSessionReply(b: any, today: string): { value?: { answer: 'accept' | 'decline'; note: string | null; alt_date: string | null }; error?: string } {
+  const x = b && typeof b === 'object' ? b : {};
+  const answer = x.answer === 'accept' || x.answer === 'decline' ? x.answer : null;
+  if (!answer) return { error: 'Choose Accept or Not available.' };
+  const note = txt(x.note, 500) || null;
+  if (answer === 'decline' && (!note || note.length < 3)) return { error: 'Tell the faculty member why you are not available, so they can plan.' };
+  const alt = ymd(x.alt_date);
+  if (alt && alt < today) return { error: 'The other date you suggested has already passed.' };
+  return { value: { answer, note, alt_date: answer === 'decline' && alt ? alt : null } };
+}

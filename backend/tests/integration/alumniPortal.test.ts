@@ -17,6 +17,8 @@ const app = require('../../src/handlers/api').default;
 const { signSessionToken } = require('../../src/lib/sessionToken');
 const HOD_DS = () => `Bearer ${signSessionToken({ role: 'hod', email: 'hodds@rgmcet.edu.in' })}`;
 const HOD_ECE = () => `Bearer ${signSessionToken({ role: 'hod', email: 'hodece@rgmcet.edu.in' })}`;
+const MEENA = () => `Bearer ${signSessionToken({ role: 'faculty', email: 'meena@rgmcet.edu.in' })}`;
+const RAO = () => `Bearer ${signSessionToken({ role: 'faculty', email: 'rao@rgmcet.edu.in' })}`;
 const PRINCIPAL = () => `Bearer ${signSessionToken({ role: 'principal', email: 'principal@rgmcet.edu.in' })}`;
 const DS = 'CSE (Data Science)';
 let pool: Pool;
@@ -33,7 +35,9 @@ d('Alumni portal (real Postgres)', () => {
       CREATE TABLE hod_credentials (email TEXT PRIMARY KEY, department TEXT, password_changed_at TIMESTAMPTZ);
       INSERT INTO hod_credentials VALUES ('hodds@rgmcet.edu.in', '${DS}', NULL), ('hodece@rgmcet.edu.in', 'ECE', NULL);
       CREATE TABLE students (roll_number TEXT PRIMARY KEY, name TEXT, email TEXT, phone TEXT, department TEXT, batch TEXT, linkedin_url TEXT);
-      INSERT INTO students VALUES ('19091A3201', 'Ravi Kumar', '19091a3201@rgmcet.edu.in', '9000000001', '${DS}', '2019-2023', NULL);`);
+      INSERT INTO students VALUES ('19091A3201', 'Ravi Kumar', '19091a3201@rgmcet.edu.in', '9000000001', '${DS}', '2019-2023', NULL);
+      CREATE TABLE faculty (faculty_id TEXT, name TEXT, email TEXT, department TEXT);
+      INSERT INTO faculty VALUES ('F1', 'Dr. Meena', 'meena@rgmcet.edu.in', '${DS}'), ('F2', 'Mr. Rao', 'rao@rgmcet.edu.in', 'ECE');`);
     db.query.mockReset();
     db.query.mockImplementation(async (sql: string, params: any[] = []) => {
       if (sql.includes('FROM super_admin_credentials')) return { rows: [], rowCount: 0 };
@@ -128,6 +132,53 @@ d('Alumni portal (real Postgres)', () => {
     expect((await request(app).get('/alumni-dashboard').set('Authorization', HOD_ECE())).body.totals.alumni).toBe(0);
     const list = await request(app).get('/alumni').set('Authorization', HOD_DS());
     expect(list.body.alumni[0].account_status).toBe('approved');
+  });
+
+  it('lets faculty invite the alum for a session; the alum accepts or says they are not available, with a reason', async () => {
+    const inDays = (n: number) => new Date(Date.now() + 5.5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+    // faculty of the alum's department see the alum and what they offered, without contact details
+    const list = await request(app).get('/alumni-sessions/alumni').set('Authorization', MEENA());
+    expect(list.status).toBe(200);
+    expect(list.body.alumni).toEqual([expect.objectContaining({ name: 'Ravi Kumar', batch: '2019-2023' })]);
+    expect(list.body.alumni[0].email).toBeUndefined();
+    expect(list.body.alumni[0].phone).toBeUndefined();
+    expect((await request(app).get('/alumni-sessions/alumni').set('Authorization', RAO())).body.alumni).toEqual([]);
+    const alumniId = list.body.alumni[0].id;
+    const body = { alumni_id: alumniId, kind: 'lecture', topic: 'Data pipelines in industry', session_date: inDays(10), session_time: '10:30', duration_mins: 90, mode: 'Online', audience: 'III CSE (DS) A, 64 students' };
+    expect((await request(app).post('/alumni-sessions').set('Authorization', MEENA()).send({ ...body, session_date: inDays(-1) })).body.error).toBe('The session date has already passed.');
+    expect((await request(app).post('/alumni-sessions').set('Authorization', RAO()).send(body)).status).toBe(404);   // another department
+    const sent = await request(app).post('/alumni-sessions').set('Authorization', MEENA()).send(body);
+    expect(sent.status).toBe(200);
+    expect((await request(app).post('/alumni-sessions').set('Authorization', MEENA()).send(body)).status).toBe(409);   // same date again
+    const second = await request(app).post('/alumni-sessions').set('Authorization', MEENA()).send({ ...body, kind: 'mock_interviews', topic: 'Mock interviews for placements', session_date: inDays(20) });
+    // the alum sees both, waiting for a reply, with who asked
+    const mine = await request(app).get('/alumni-me/sessions').set('Authorization', bearer(token));
+    expect(mine.body.waiting).toBe(2);
+    expect(mine.body.requests.find((r: any) => r.id === sent.body.id)).toMatchObject({ kind_label: 'Guest lecture', topic: 'Data pipelines in industry', status: 'pending', from: { name: 'Dr. Meena', email: 'meena@rgmcet.edu.in', department: DS } });
+    // "not available" needs a reason; it can suggest another date
+    const noReason = await request(app).post(`/alumni-me/sessions/${second.body.id}/reply`).set('Authorization', bearer(token)).send({ answer: 'decline' });
+    expect(noReason.status).toBe(400);
+    expect(noReason.body.error).toContain('why you are not available');
+    expect((await request(app).post(`/alumni-me/sessions/${second.body.id}/reply`).set('Authorization', bearer(token))
+      .send({ answer: 'decline', note: 'I am travelling for work that week', alt_date: inDays(30) })).body.status).toBe('declined');
+    expect((await request(app).post(`/alumni-me/sessions/${sent.body.id}/reply`).set('Authorization', bearer(token)).send({ answer: 'accept', note: 'Happy to!' })).body.status).toBe('accepted');
+    expect((await request(app).post(`/alumni-me/sessions/${sent.body.id}/reply`).set('Authorization', bearer(token)).send({ answer: 'accept' })).status).toBe(409);
+    // faculty see the replies; contact details only for the accepted one
+    const reqs = (await request(app).get('/alumni-sessions').set('Authorization', MEENA())).body.requests;
+    const acc = reqs.find((r: any) => r.id === sent.body.id); const dec = reqs.find((r: any) => r.id === second.body.id);
+    expect(acc).toMatchObject({ status: 'accepted', reply_note: 'Happy to!', contact: { email: 'ravi.k@gmail.com', phone: '9000000009' } });
+    expect(dec).toMatchObject({ status: 'declined', reply_note: 'I am travelling for work that week', alt_date: inDays(30), contact: null });
+    // other faculty don't see Meena's requests; the HOD of the department does
+    expect((await request(app).get('/alumni-sessions').set('Authorization', RAO())).body.requests).toEqual([]);
+    expect((await request(app).get('/alumni-sessions').set('Authorization', HOD_DS())).body.requests).toHaveLength(2);
+    expect((await request(app).post(`/alumni-sessions/${sent.body.id}/cancel`).set('Authorization', RAO())).status).toBe(403);
+    // after accepting, the alum can still say they can't make it; a cancelled request needs no reply
+    expect((await request(app).post(`/alumni-me/sessions/${sent.body.id}/reply`).set('Authorization', bearer(token)).send({ answer: 'decline', note: 'Urgent release at work' })).body.status).toBe('declined');
+    const third = await request(app).post('/alumni-sessions').set('Authorization', MEENA()).send({ ...body, session_date: inDays(40) });
+    expect((await request(app).post(`/alumni-sessions/${third.body.id}/cancel`).set('Authorization', MEENA())).status).toBe(200);
+    expect((await request(app).post(`/alumni-me/sessions/${third.body.id}/reply`).set('Authorization', bearer(token)).send({ answer: 'accept' })).status).toBe(409);
+    // alumni can't reach the staff routes
+    expect((await request(app).get('/alumni-sessions').set('Authorization', bearer(token))).status).toBe(403);
   });
 
   it('ends older sign-ins when the password changes, and when the HOD switches the account off', async () => {
