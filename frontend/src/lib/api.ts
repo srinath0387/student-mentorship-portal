@@ -1905,6 +1905,9 @@ export const api = {
     return [];
   },
 
+  /** Many catalog subjects from a workbook; dry_run gives the preview without saving */
+  importMasterSubjects: async (body: { sheets: { name: string; cells: unknown[][] }[]; defaults?: { semester_label?: string; regulation?: string; department?: string }; dry_run?: boolean }): Promise<any> =>
+    fetchWithAuth('/subjects/master/import', { method: 'POST', body: JSON.stringify(body) }),
   createMasterSubject: async (data: {
     semester_label: string;
     subject_code: string;

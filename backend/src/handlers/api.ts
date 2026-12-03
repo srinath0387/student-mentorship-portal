@@ -36,6 +36,7 @@ import {
 } from '../lib/validation';
 import { extractAuth, requireAuth, requireRole, requireOwnerOrRole } from '../lib/authMiddleware';
 import { signSessionToken } from '../lib/sessionToken';
+import { MASTER_SUBJECTS_DDL, readSubjectSheets, subjectKey } from '../lib/masterSubjects';
 import { ALUMNI_PORTAL_DDL, ALUMNI_OWN_FIELDS, HELP_OPTIONS, HELP_MODES, HELP_FREQUENCIES, FEEDBACK_RATINGS, FEEDBACK_TEXTS, cleanCareer, cleanHelp, cleanFeedback, cleanSignup, helpOffered, summariseFeedback, tempPassword, SESSION_DDL, SESSION_KINDS, SESSION_MODES, cleanSessionRequest, cleanSessionReply, sessionKindLabel } from '../lib/alumniPortal';
 import { compareAndUpgradePassword, hashPassword, BCRYPT_ROUNDS } from '../services/passwordService';
 import bcrypt from 'bcryptjs';
@@ -22391,6 +22392,67 @@ app.post('/subjects/master', requireRole('admin', 'hod', 'coordinator'), async (
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
     console.error('Error in POST /subjects/master:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /subjects/master/import — add (or update) many catalog subjects from a filled Excel workbook.
+// Body: { sheets: [{ name, cells: [[...], ...] }], defaults: { semester_label?, regulation?, department? }, dry_run? }
+// dry_run returns the preview without saving. HOD / coordinator / department admin: every row goes to their department.
+app.post('/subjects/master/import', requireRole('admin', 'hod', 'coordinator'), async (req: Request, res: Response) => {
+  try {
+    const sheets = Array.isArray(req.body?.sheets) ? req.body.sheets : [];
+    if (!sheets.length) return res.status(400).json({ error: 'The file has no sheets to read.' });
+    const callerDept = req.auth?.department;
+    const isSuperUser = req.auth?.isSuperAdmin === true || callerDept === '*' || callerDept === 'All';
+    if (!isSuperUser && !callerDept) return res.status(403).json({ error: 'Your account has no department, so subjects cannot be added for it.' });
+    const forceDept = isSuperUser ? null : String(callerDept);
+    const defaults = req.body?.defaults && typeof req.body.defaults === 'object' ? req.body.defaults : {};
+    const read = readSubjectSheets(sheets, defaults, forceDept);
+    if (!read.rows.length && !read.problems.length) {
+      return res.status(400).json({ error: 'No subject table found. The sheet needs a header row with "Subject Code" and "Subject Title" (or "Subject Name") columns.', skipped_sheets: read.skippedSheets });
+    }
+
+    await db.query(MASTER_SUBJECTS_DDL).catch(() => {});
+    const depts = Array.from(new Set(read.rows.map(r => r.department.toLowerCase().replace(/[^a-z0-9]/g, ''))));
+    const existing = depts.length ? (await db.query(
+      `SELECT id, semester_label, subject_code, subject_name, short_name, subject_type, department, regulation FROM master_subjects
+        WHERE LOWER(REGEXP_REPLACE(COALESCE(department,''),'[^a-zA-Z0-9]','','g')) = ANY($1::text[])`, [depts])).rows : [];
+    const byKey = new Map<string, any>();
+    for (const e of existing) byKey.set(subjectKey(e), e);
+
+    const plan = read.rows.map(r => {
+      const old = byKey.get(subjectKey(r));
+      if (!old) return { ...r, status: 'new' as const, changes: [] as string[] };
+      const changes: string[] = [];
+      if ((old.subject_name || '') !== r.subject_name) changes.push('title');
+      if (r.short_name && (old.short_name || '') !== r.short_name) changes.push('short name');
+      if ((old.subject_type || 'Theory') !== r.subject_type) changes.push('type');
+      if (r.regulation && (old.regulation || '') !== r.regulation) changes.push('regulation');
+      return { ...r, id: old.id, status: changes.length ? 'update' as const : 'same' as const, changes };
+    });
+    const counts = { new: plan.filter(p => p.status === 'new').length, update: plan.filter(p => p.status === 'update').length, same: plan.filter(p => p.status === 'same').length, problems: read.problems.length, duplicates: read.duplicates.length };
+    const base = { counts, rows: plan, problems: read.problems, duplicates: read.duplicates, skipped_sheets: read.skippedSheets, too_many: read.tooMany };
+    if (req.body?.dry_run) return res.json({ ...base, saved: false });
+
+    if (!counts.new && !counts.update) return res.json({ ...base, saved: true, message: 'Nothing to change: every subject in the file is already in the catalog.' });
+    await db.transaction(async (c: any) => {
+      for (const p of plan) {
+        if (p.status === 'new') {
+          await c.query(`INSERT INTO master_subjects (semester_label, subject_code, subject_name, short_name, subject_type, department, regulation)
+                         VALUES ($1,$2,$3,$4,$5,$6,$7)`, [p.semester_label, p.subject_code, p.subject_name, p.short_name, p.subject_type, p.department, p.regulation]);
+        } else if (p.status === 'update') {
+          await c.query(`UPDATE master_subjects SET subject_name = $1, short_name = COALESCE(NULLIF($2,''), short_name), subject_type = $3,
+                           regulation = COALESCE(NULLIF($4,''), regulation), updated_at = CURRENT_TIMESTAMP WHERE id = $5`,
+            [p.subject_name, p.short_name, p.subject_type, p.regulation, (p as any).id]);
+        }
+      }
+    });
+    const parts = [counts.new && `Added ${counts.new} subject${counts.new === 1 ? '' : 's'}`, counts.update && `updated ${counts.update}`, counts.same && `${counts.same} already in the catalog`].filter(Boolean);
+    const msg = parts.join(', ').replace(/^./, ch => ch.toUpperCase()) + '.' + (counts.problems ? ` ${counts.problems} row${counts.problems === 1 ? ' was' : 's were'} left out; see the list.` : '');
+    res.json({ ...base, saved: true, message: msg });
+  } catch (err: any) {
+    console.error('Error in POST /subjects/master/import:', err);
     res.status(500).json({ error: err.message });
   }
 });

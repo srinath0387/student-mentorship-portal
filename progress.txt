@@ -115,3 +115,9 @@
 ## 2026-12-03 — Landing page: register form cut off, page would not scroll
 - Cause: the landing <main> had flex-1 + min-h-0, so it was squeezed to the space between header and footer; the taller register card ran under the footer and the page never scrolled (faculty form 677px on a 650px-high screen hid passcode/password/Register buttons).
 - Fix: removed min-h-0 / my-auto from <main> so it grows with the card and the page scrolls. Checked in Chrome: student + faculty register at 1366x650 and phone 390x700; buttons reachable, carousel unchanged.
+
+## 2026-12-03 — Subject Master Catalog: import from Excel
+- New "Import from Excel" panel under "Add Subject to Master Catalog" (Attendance setup → Subject Master): Template download, choose file, preview, then "Add N subjects, update M".
+- Browser reads every sheet as plain cells; backend (src/lib/masterSubjects.ts) finds the header row (title block above is fine), matches column names (Class/Sem, Subject/Course Code, Title/Name, Short/Abbr, Type, Regulation, Department), reads the class ("1-1", "I-II", "III B.Tech I Sem", "Sem 5", Excel's "1-Jan" date for a typed 1-1, or a sheet named "3-1"), marks Lab from type or title.
+- POST /subjects/master/import (admin/hod/coordinator), dry_run for the preview. HOD/coordinator/dept admin: every row goes to their own department; super admin uses the Department column or a chosen default. Same dept+class+code already in catalog → update (title/short/type/regulation) instead of a duplicate; repeated lines in the file → later one wins. Problems listed with sheet + Excel line number. Max 1000 rows, saved in one transaction.
+- Tests: smoke/masterSubjects.test.ts (rules), integration/masterSubjectImport.test.ts (real Postgres). Full backend 352 pass (allotmentYear "asks before deleting" timed out in 2 of 3 full runs, passes alone — existing timing issue). Chrome desktop + phone checked with a messy workbook.

@@ -9,6 +9,7 @@ import { VALID_DEPARTMENT_NAMES } from '../../../lib/validation/auth';
 import { useAuth } from '../../../context/AuthContext';
 
 import { BouncingDots } from '../../../components/common/BouncingDots';
+import { SubjectImport } from './SubjectImport';
 import { AcademicYearPicker } from '../../../components/common/AcademicYearPicker';
 import { shiftAY, useViewAY } from '../../../lib/academicYear';
 const DEPARTMENTS = VALID_DEPARTMENT_NAMES;
@@ -402,6 +403,9 @@ export const AttendanceSetupPage: React.FC = () => {
             </div>
             <StatusMsg msg={subStatus}/>
           </form>
+
+          <SubjectImport isSuperAdmin={isSuperAdmin} userDept={userDept} departments={DEPARTMENTS}
+            onDone={()=>{ setSubSemFilter(''); setSubDeptFilter(''); setSubSearch(''); setMasterFetchTs(Date.now()); refetchMaster(); }} />
 
           {/* Filter + Table */}
           <div className="bg-surface border border-borderLine rounded-2xl overflow-hidden">
