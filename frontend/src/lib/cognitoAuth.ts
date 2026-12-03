@@ -100,6 +100,26 @@ export function cognitoSignIn(email: string, password: string): Promise<CognitoA
 }
 
 /**
+ * Cognito's reset errors in plain words. Cognito blocks an account for about an hour after too many
+ * OTP requests or wrong codes ("Attempt limit exceeded"); the last OTP already sent still works.
+ */
+export function friendlyResetError(raw: string, step: 'send' | 'confirm'): string {
+  const m = raw || '';
+  if (/attempt limit exceeded|LimitExceeded|too many requests/i.test(m)) {
+    return step === 'send'
+      ? 'Too many OTP requests for this email. Wait about an hour before asking for a new OTP. If an OTP already reached your inbox, use the newest one: tap "I already have an OTP". Or ask your admin to set a new password for you.'
+      : 'Too many tries for this email. Wait about an hour, then ask for a new OTP. Or ask your admin to set a new password for you.';
+  }
+  if (/ExpiredCode|code.*expired|Invalid code provided, please request a code again/i.test(m)) {
+    return 'This OTP has expired or was replaced by a newer one. Use the newest OTP in your inbox, or go back and ask for a new one.';
+  }
+  if (/CodeMismatch|Invalid verification code/i.test(m)) {
+    return 'That OTP is not right. Check the newest email (only the latest OTP works) and type all 6 digits.';
+  }
+  return m;
+}
+
+/**
  * Initiate Forgot Password flow with Cognito (sends OTP verification code to user's email).
  */
 export function cognitoForgotPassword(email: string): Promise<any> {
@@ -114,7 +134,7 @@ export function cognitoForgotPassword(email: string): Promise<any> {
         resolve(data);
       },
       onFailure: (err) => {
-        reject(new Error(err?.message || 'Failed to initiate password reset'));
+        reject(new Error(friendlyResetError(err?.message || '', 'send') || 'Failed to initiate password reset'));
       },
     });
   });
@@ -135,7 +155,7 @@ export function cognitoConfirmPassword(email: string, verificationCode: string, 
         resolve();
       },
       onFailure: (err) => {
-        reject(new Error(err?.message || 'Password reset confirmation failed'));
+        reject(new Error(friendlyResetError(err?.message || '', 'confirm') || 'Password reset confirmation failed'));
       },
     });
   });

@@ -2388,6 +2388,20 @@ export const AuthPage: React.FC = () => {
                     <span>{forgotLoading ? 'Sending OTP...' : 'Send OTP Code'}</span>
                   </button>
                 </div>
+                <button
+                  type="button"
+                  disabled={forgotLoading}
+                  onClick={() => {
+                    const email = forgotEmail.trim().toLowerCase();
+                    if (!email || !email.includes('@')) { setForgotError('Enter your email first, then tap "I already have an OTP".'); return; }
+                    setForgotEmail(email); setForgotError(null);
+                    setForgotSuccess('Use the newest OTP in your inbox. Older OTPs stop working once a new one is sent.');
+                    setForgotStep('code');
+                  }}
+                  className="w-full text-xs font-bold text-brand-primary hover:underline disabled:opacity-60 cursor-pointer"
+                >
+                  I already have an OTP
+                </button>
               </form>
             )}
 

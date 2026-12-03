@@ -956,6 +956,20 @@ export const LandingPage: React.FC = () => {
                   {forgotLoading ? <BouncingDots size="sm" /> : <Mail className="w-4 h-4" />}
                   {forgotLoading ? 'Sending OTP...' : 'Send OTP'}
                 </button>
+                <button
+                  type="button"
+                  disabled={forgotLoading}
+                  onClick={() => {
+                    const email = forgotEmail.trim().toLowerCase();
+                    if (!email || !email.includes('@')) { setForgotError('Enter your email first, then tap "I already have an OTP".'); return; }
+                    setForgotEmail(email); setForgotNotInDirectory(false); setForgotError(null);
+                    setForgotSuccess('Use the newest OTP in your inbox. Older OTPs stop working once a new one is sent.');
+                    setForgotStep('otp');
+                  }}
+                  className="w-full text-xs font-bold text-brand-primary hover:underline disabled:opacity-60 cursor-pointer"
+                >
+                  I already have an OTP
+                </button>
               </form>
             )}
 
