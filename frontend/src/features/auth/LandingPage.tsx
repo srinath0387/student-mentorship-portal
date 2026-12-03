@@ -580,7 +580,7 @@ export const LandingPage: React.FC = () => {
       </div>
 
       {/* ── Main Unified Login Container ── */}
-      <main className={`z-10 relative flex-1 w-full mx-auto px-4 py-2 sm:py-3 flex flex-col justify-center items-center my-auto min-h-0 ${flipped ? 'max-w-md' : 'max-w-4xl'}`}>
+      <main className={`z-10 relative flex-1 w-full mx-auto px-4 py-2 sm:py-3 flex flex-col justify-center items-center ${flipped ? 'max-w-md' : 'max-w-4xl'}`}>
         {!flipped ? (
           <RoleCarousel roles={ALL_ROLES} index={roleIndex} onIndexChange={handleSelectIndex} onOpen={openCard} />
         ) : selectedRole && (

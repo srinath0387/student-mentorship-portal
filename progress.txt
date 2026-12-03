@@ -111,3 +111,7 @@
 - cognitoAuth.ts: friendlyResetError() turns Cognito's limit / expired-code / wrong-code errors into plain advice (wait ~1 hour, use the newest OTP, or ask admin). "User not found" passes through so auto-provisioning still runs.
 - LandingPage + AuthPage reset modal: "I already have an OTP" button goes straight to the OTP step without sending a new code (works while blocked; the last OTP stays valid).
 - Admin can still set a student's password from the Admin Dashboard (PUT /students/:id/password, synced to Cognito).
+
+## 2026-12-03 — Landing page: register form cut off, page would not scroll
+- Cause: the landing <main> had flex-1 + min-h-0, so it was squeezed to the space between header and footer; the taller register card ran under the footer and the page never scrolled (faculty form 677px on a 650px-high screen hid passcode/password/Register buttons).
+- Fix: removed min-h-0 / my-auto from <main> so it grows with the card and the page scrolls. Checked in Chrome: student + faculty register at 1366x650 and phone 390x700; buttons reachable, carousel unchanged.
